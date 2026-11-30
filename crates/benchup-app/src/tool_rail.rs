@@ -191,6 +191,7 @@ impl BenchUpApp {
         }
         egui::Area::new(egui::Id::unique("floating_tool_hint"))
             .order(egui::Order::Foreground)
+            .interactable(false)
             .fixed_pos(corner)
             .default_size(size)
             .constrain_to(viewport)
