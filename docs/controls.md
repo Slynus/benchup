@@ -54,7 +54,7 @@
 | Switch views | **3D**, **Front**, **Side**, or **Top** in the upper-left corner of the viewport |
 | Focus on Edited Group | Enabled by default. View → Focus on Edited Group toggles the group/component currently being edited solid and everything else in muted wireframe, regardless of selection. Has no visual effect outside a group/component |
 | Toggle right sidebar | Tab, or the model inspector button |
-| Ground, sky, and horizon colors | Model inspector → Display → Environment; color pickers, Sky/Ground toggles, and reset colors |
+| Environment | Model inspector → Display → Environment; choose **Plain** (the default neutral grey, with a background color) or **Sky and ground**, which adds the sky, ground, and horizon color pickers and the Sky/Ground toggles; reset colors restores the defaults |
 | Undo | Ctrl/Command Z |
 | Redo | Ctrl/Command Shift Z, or Ctrl Y |
 | Shortcuts | F1, or Help → Keyboard shortcuts |
