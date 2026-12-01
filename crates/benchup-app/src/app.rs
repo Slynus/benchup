@@ -3301,9 +3301,8 @@ impl BenchUpApp {
         let dark = ui.visuals().dark_mode;
         let status_color = match (dark, self.save_error.is_some()) {
             (true, true) => Color32::from_rgb(243, 177, 145),
-            (true, false) => Color32::from_rgb(190, 202, 188),
-            (false, true) => colors.accent,
-            (false, false) => colors.muted,
+            (_, true) => colors.accent,
+            (_, false) => colors.muted,
         };
         let status_help = self.save_error.as_deref().unwrap_or_else(|| {
             if self.project.modified {
@@ -3346,8 +3345,11 @@ impl BenchUpApp {
         number: usize,
         selected: bool,
         colors: Palette,
+        dark: bool,
     ) {
-        let (fill, border, text) = if selected {
+        let (fill, border, text) = if selected && dark {
+            (colors.accent, Stroke::NONE, colors.canvas)
+        } else if selected {
             (Color32::from_rgb(207, 54, 44), Stroke::NONE, Color32::WHITE)
         } else {
             (colors.surface, Stroke::new(1., colors.border), colors.muted)
@@ -3370,6 +3372,7 @@ impl BenchUpApp {
         const LABEL_GAP: f32 = 8.;
 
         let painter = ui.painter().clone();
+        let dark = ui.visuals().dark_mode;
         let mut groups = [
             MainSection::NUMBERED.as_slice(),
             MainSection::PLANNING.as_slice(),
@@ -3451,6 +3454,11 @@ impl BenchUpApp {
             }
             let numbered = index == 0;
             let height = if numbered { 42. } else { 40. };
+            let background = match (numbered, dark) {
+                (true, true) => colors.canvas,
+                (true, false) => colors.paper,
+                (false, _) => colors.surface,
+            };
             let group = Rect::from_min_size(
                 egui::pos2(left, gap.center().y - height / 2.),
                 egui::vec2(widths[index], height),
@@ -3466,11 +3474,7 @@ impl BenchUpApp {
             painter.rect(
                 group,
                 11,
-                if numbered {
-                    colors.paper
-                } else {
-                    colors.surface
-                },
+                background,
                 border,
                 egui::StrokeKind::Inside,
             );
@@ -3521,10 +3525,14 @@ impl BenchUpApp {
                 if selected || response.hovered() || response.has_focus() {
                     let stroke = if response.has_focus() {
                         Stroke::new(1., colors.muted)
+                    } else if selected {
+                        Stroke::NONE
                     } else {
                         border
                     };
-                    let fill = if response.hovered() {
+                    let fill = if selected {
+                        colors.selected
+                    } else if response.hovered() {
                         colors.hovered
                     } else {
                         colors.surface
@@ -3536,17 +3544,24 @@ impl BenchUpApp {
                 } else {
                     rect.center()
                 };
-                if let Some(icon) = button.icon() {
-                    icons::line_icon(&painter, center, icon, if enabled { colors.ink } else { colors.muted });
+                let foreground = if selected {
+                    colors.accent
+                } else if enabled && (!dark || response.hovered()) {
+                    colors.ink
                 } else {
-                    Self::paint_section_badge(&painter, center, position + 1, selected, colors);
+                    colors.muted
+                };
+                if let Some(icon) = button.icon() {
+                    icons::line_icon(&painter, center, icon, foreground);
+                } else {
+                    Self::paint_section_badge(&painter, center, position + 1, selected, colors, dark);
                 }
                 if show_label {
                     let pos = egui::pos2(
                         center.x + symbol / 2. + LABEL_GAP,
                         center.y - label.size().y / 2.,
                     );
-                    painter.galley(pos, label, if enabled { colors.ink } else { colors.muted });
+                    painter.galley(pos, label, foreground);
                 } else if enabled {
                     response.on_hover_text(button.label());
                 } else {
@@ -3560,13 +3575,13 @@ impl BenchUpApp {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let colors = Palette::for_ui(ui);
         let dark = ui.visuals().dark_mode;
-        let foreground = if dark { PAPER } else { colors.ink };
+        let foreground = colors.ink;
         let ctx = ui.ctx().clone();
         egui::Panel::top("top_bar")
             .exact_size(64.)
             .frame(
                 egui::Frame::new()
-                    .fill(if dark { colors.canvas } else { Color32::from_gray(235) })
+                    .fill(if dark { colors.paper } else { Color32::from_gray(235) })
                     .inner_margin(egui::Margin::symmetric(18, 12)),
             )
             .show(ui, |ui| {
@@ -3589,7 +3604,7 @@ impl BenchUpApp {
                 ui.visuals_mut().widgets.inactive.fg_stroke = Stroke::new(1., foreground);
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.hovered.weak_bg_fill = if dark {
-                    Color32::from_rgb(65, 77, 68)
+                    colors.hovered
                 } else {
                     Color32::from_gray(215)
                 };
@@ -7513,7 +7528,8 @@ impl eframe::App for BenchUpApp {
                     panel.exact_size(EMPTY_INSPECTOR_WIDTH).resizable(false)
                         .frame(egui::Frame::new().fill(colors.paper)).show(ui, |_| {});
                 }
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(colors.surface))
+                let background = if ui.visuals().dark_mode { colors.canvas } else { colors.surface };
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(background))
                     .show(ui, |ui| {
                         if section == MainSection::CutList {
                             self.cut_list_content(ui);
