@@ -135,6 +135,8 @@ pub(crate) use sidebar::{modal_size, remember_modal_size};
 mod selection_measurements;
 #[path = "selection_click.rs"]
 mod selection_click;
+#[path = "selection_toolbar.rs"]
+mod selection_toolbar;
 #[path = "solid_tools.rs"]
 mod solid_tools;
 #[path = "space_mouse.rs"]
@@ -399,6 +401,7 @@ pub struct BenchUpApp {
     hover: Option<u64>,
     outliner_hover: BTreeSet<u64>,
     history_preview: Option<Model>,
+    selection_toolbar: selection_toolbar::SelectionToolbar,
     outliner_anchor: Option<u64>,
     outliner_filter: String,
     outliner_cache: sidebar::OutlinerCache,
@@ -608,6 +611,7 @@ impl BenchUpApp {
             hover: None,
             outliner_hover: BTreeSet::new(),
             history_preview: None,
+            selection_toolbar: Default::default(),
             outliner_anchor: None,
             outliner_filter: String::new(),
             outliner_cache: Default::default(),
@@ -2532,6 +2536,9 @@ impl BenchUpApp {
                 }
                 return;
             }
+        }
+        if selection_toolbar::cancel_dimension_input(ctx) {
+            return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.tool == Tool::GrainDirection {

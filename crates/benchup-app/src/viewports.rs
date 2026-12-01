@@ -312,8 +312,14 @@ impl BenchUpApp {
             crate::frame_rate::reset(&ctx);
         }
         self.paint_tool_cursor(&ctx, &response);
+        let selection_action = (self.gpu_ready && !touch_navigation)
+            .then(|| self.show_selection_toolbar(ui, rect, view_bar, rail))
+            .flatten();
         if let Some(camera) = destination {
             self.doc.camera = camera;
+        }
+        if let Some(action) = selection_action {
+            self.apply_selection_toolbar_action(&ctx, action);
         }
     }
 

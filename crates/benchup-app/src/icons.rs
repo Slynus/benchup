@@ -943,6 +943,15 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             ));
             p.rect_stroke(Rect::from_min_max(at(-4., -4.), at(7., 8.)), 1, s, egui::StrokeKind::Middle);
         }
+        "duplicate" => {
+            p.add(egui::Shape::line(
+                vec![at(-8., 3.), at(-8., -8.), at(3., -8.)],
+                s,
+            ));
+            p.rect_stroke(Rect::from_min_max(at(-4., -4.), at(8., 8.)), 1, s, egui::StrokeKind::Middle);
+            p.line_segment([at(-1., 2.), at(5., 2.)], s);
+            p.line_segment([at(2., -1.), at(2., 5.)], s);
+        }
         "paste" => {
             p.add(egui::Shape::line(
                 vec![at(-3., -6.), at(-7., -6.), at(-7., 8.), at(7., 8.), at(7., -6.), at(3., -6.)],
