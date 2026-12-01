@@ -2206,6 +2206,7 @@
   "viewports.a_compatible_gpu_renderer_is_required_try_updating": "È necessario un renderer GPU compatibile. Prova ad aggiornare il driver della scheda grafica.",
   "viewports.side": "Laterale",
   "viewports.three_d": "3D",
+  "web.desktop_required": "BenchUp funziona solo su computer. Apri questa pagina su un computer per usare l’editor.",
   "web.canvas_label": "Area di lavoro di modellazione BenchUp",
   "web.initial_title": "Modello senza titolo - BenchUp",
   "web.downloading": "Download di BenchUp…",

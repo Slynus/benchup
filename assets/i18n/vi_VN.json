@@ -2201,6 +2201,7 @@
   "viewports.a_compatible_gpu_renderer_is_required_try_updating": "A. Hãy thử cập nhật trình điều khiển đồ họa của bạn.",
   "viewports.side": "Bên",
   "viewports.three_d": "3D",
+  "web.desktop_required": "BenchUp chỉ hoạt động trên máy tính. Hãy mở trang này trên máy tính để sử dụng trình chỉnh sửa.",
   "web.canvas_label": "BenchUp không gian làm việc mô hình hóa",
   "web.initial_title": "Mẫu không có tiêu đề - BenchUp",
   "web.downloading": "Đang tải BenchUp…",

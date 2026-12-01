@@ -2206,6 +2206,7 @@
   "viewports.a_compatible_gpu_renderer_is_required_try_updating": "A compatible GPU renderer is required. Try updating your graphics driver.",
   "viewports.side": "Side",
   "viewports.three_d": "3D",
+  "web.desktop_required": "BenchUp only works on desktop. Open this page on a desktop computer to use the editor.",
   "web.canvas_label": "BenchUp modeling workspace",
   "web.initial_title": "Untitled model - BenchUp",
   "web.downloading": "Downloading BenchUp…",

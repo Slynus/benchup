@@ -2206,6 +2206,7 @@
   "viewports.a_compatible_gpu_renderer_is_required_try_updating": "需要兼容的 GPU 渲染器。请尝试更新显卡驱动。",
   "viewports.side": "侧视",
   "viewports.three_d": "3D",
+  "web.desktop_required": "BenchUp 仅支持电脑。请在电脑上打开此页面以使用编辑器。",
   "web.canvas_label": "BenchUp 建模工作区",
   "web.initial_title": "未命名模型 - BenchUp",
   "web.downloading": "正在下载 BenchUp…",
