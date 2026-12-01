@@ -1045,6 +1045,17 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
                 s,
             ));
         }
+        "fullscreen" | "exit_fullscreen" => {
+            let (corner, end) = if kind == "fullscreen" { (7., 2.) } else { (3., 8.) };
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    p.add(egui::Shape::line(
+                        vec![at(x * end, y * corner), at(x * corner, y * corner), at(x * corner, y * end)],
+                        s,
+                    ));
+                }
+            }
+        }
         "suggest_feature" => {
             p.circle_stroke(c + egui::vec2(0., -2.), 4.5, s);
             p.line_segment([c + egui::vec2(-2.5, 2.), c + egui::vec2(-2.5, 5.)], s);

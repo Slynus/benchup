@@ -370,6 +370,8 @@
   "app.snapping": "捕捉",
   "app.stl_stl_millimetres": "STL (.stl；毫米)…",
   "app.stock_material": "原料材质",
+  "app.enter_fullscreen": "进入全屏",
+  "app.exit_fullscreen": "退出全屏",
   "app.suggest_a_feature": "建议新功能",
   "app.suggest_a_feature_on_github": "在 GitHub 上建议新功能",
   "app.summarize_matching_parts_and_export_finished_cutting_dimensions": "汇总相同的部件，并导出选中范围或整个项目的成品下料尺寸。",

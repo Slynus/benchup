@@ -370,6 +370,8 @@
   "app.snapping": "Snap",
   "app.stl_stl_millimetres": "STL (.stl; milímetros)…",
   "app.stock_material": "Matéria-prima",
+  "app.enter_fullscreen": "Entrar no modo de tela cheia",
+  "app.exit_fullscreen": "Sair do modo de tela cheia",
   "app.suggest_a_feature": "Sugerir um recurso",
   "app.suggest_a_feature_on_github": "Sugerir um recurso no GitHub",
   "app.summarize_matching_parts_and_export_finished_cutting_dimensions": "Agrupa peças iguais e exporta as medidas finais de corte da seleção ou do projeto inteiro.",

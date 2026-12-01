@@ -370,6 +370,8 @@
   "app.snapping": "Bắt điểm",
   "app.stl_stl_millimetres": "STL (.stl; milimét)…",
   "app.stock_material": "Vật liệu tồn kho",
+  "app.enter_fullscreen": "Vào chế độ toàn màn hình",
+  "app.exit_fullscreen": "Thoát chế độ toàn màn hình",
   "app.suggest_a_feature": "Đề xuất tính năng",
   "app.suggest_a_feature_on_github": "Đề xuất một tính năng trên GitHub",
   "app.summarize_matching_parts_and_export_finished_cutting_dimensions": "Tóm tắt các bộ phận phù hợp và xuất kích thước cắt hoàn thiện cho vùng chọn hoặc toàn bộ dự án.",

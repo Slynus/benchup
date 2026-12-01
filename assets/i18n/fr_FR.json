@@ -370,6 +370,8 @@
   "app.snapping": "Accrochage",
   "app.stl_stl_millimetres": "STL (.stl ; millimètres)…",
   "app.stock_material": "Matériau brut",
+  "app.enter_fullscreen": "Passer en plein écran",
+  "app.exit_fullscreen": "Quitter le plein écran",
   "app.suggest_a_feature": "Suggérer une fonctionnalité",
   "app.suggest_a_feature_on_github": "Suggérer une fonctionnalité sur GitHub",
   "app.summarize_matching_parts_and_export_finished_cutting_dimensions": "Regrouper les pièces identiques et exporter les cotes finies de débit pour la sélection ou le projet entier.",

@@ -2550,7 +2550,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn lone_sections_fill_the_area_when_open_and_persist_chevron_clicks() {
+    fn lone_sections_stay_open_and_preserve_the_saved_disclosure() {
         fn render(
             ctx: &egui::Context,
             size: Vec2,
@@ -2593,29 +2593,27 @@ mod preference_tests {
         let ctx = egui::Context::default();
         ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
         let size = egui::vec2(320., 400.);
+        set_section_open(&ctx, "components", false);
         let (visible, panel, header) = render(&ctx, size, true, vec![]);
-        assert!(!visible);
-        assert_eq!(panel.height(), header.height());
-        let chevron = egui::pos2(header.right() - HEADER_CHEVRON_WIDTH / 2., header.center().y);
-        let click_chevron = |ctx: &egui::Context| {
-            for pressed in [true, false] {
-                render(
-                    ctx,
-                    size,
-                    true,
-                    vec![
-                        egui::Event::PointerMoved(chevron),
-                        egui::Event::PointerButton {
-                            pos: chevron,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ]
-                );
-            }
-        };
-        click_chevron(&ctx);
+        assert!(visible);
+        assert!((panel.size() - size).length() < 0.5, "{panel:?}");
+        let pos = header.center();
+        for pressed in [true, false] {
+            render(
+                &ctx,
+                size,
+                true,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
         let (body_visible, panel, _) = render(&ctx, size, true, vec![]);
         assert!(body_visible);
         assert!((panel.size() - size).length() < 0.5, "{panel:?}");
@@ -2625,9 +2623,8 @@ mod preference_tests {
         assert!(storage.flushed);
         let restored_ctx = egui::Context::default();
         app.restore_inspector_preferences(&restored_ctx, Some(&storage));
-        assert!(render(&restored_ctx, size, false, vec![]).0);
-        click_chevron(&ctx);
-        assert!(!render(&ctx, size, true, vec![]).0);
+        assert!(render(&restored_ctx, size, true, vec![]).0);
+        assert!(!render(&restored_ctx, size, false, vec![]).0);
         assert!(!app.project.modified);
     }
 
@@ -5416,6 +5413,7 @@ impl InspectorSection {
 
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::EntityInfo,
+        Self::Appearance,
         Self::Outliner,
         Self::Units,
         Self::Components,
@@ -5425,7 +5423,6 @@ impl InspectorSection {
         Self::TimeCostEstimates,
         Self::Materials,
         Self::History,
-        Self::Appearance,
         Self::Router,
     ];
 
@@ -5614,28 +5611,36 @@ fn inspector_header(
     ui: &egui::Ui,
     rect: Rect,
     title: &str,
-    state: &mut egui::collapsing_header::CollapsingState,
+    id: egui::Id,
+    state: Option<&mut egui::collapsing_header::CollapsingState>,
     has_action: bool,
     sticky: bool,
 ) -> egui::Response {
     let colors = Palette::for_ui(ui);
-    let id = state.id();
     let sense = if sticky {
         Sense::click_and_drag()
-    } else {
+    } else if state.is_some() {
         Sense::click()
+    } else {
+        Sense::hover()
     };
     let mut header = ui.interact(rect, id, sense);
-    if header.clicked() {
-        state.toggle(ui);
-        header.mark_changed();
-    }
-    header.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), title)
-    });
-    ui.ctx().accesskit_node_builder(id, |node| {
-        node.set_expanded(state.is_open());
-    });
+    let openness = if let Some(state) = state {
+        if header.clicked() {
+            state.toggle(ui);
+            header.mark_changed();
+        }
+        header.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), title)
+        });
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_expanded(state.is_open());
+        });
+        Some(state.openness(ui.ctx()))
+    } else {
+        header.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, ui.is_enabled(), title));
+        None
+    };
 
     let painter = ui.painter();
     if sticky {
@@ -5648,8 +5653,10 @@ fn inspector_header(
     let title_left = rect.left() + 2.;
     let title_right = if has_action {
         inspector_header_action_rect(rect).left()
-    } else {
+    } else if openness.is_some() {
         rect.right() - HEADER_CHEVRON_WIDTH
+    } else {
+        rect.right()
     };
     let title = RichText::new(title)
         .font(crate::theme::sidebar_title_font(ui.style()))
@@ -5666,16 +5673,17 @@ fn inspector_header(
         colors.ink,
     );
 
-    let center = egui::pos2(rect.right() - HEADER_CHEVRON_WIDTH / 2., rect.center().y);
-    let rotation =
-        egui::emath::Rot2::from_angle(state.openness(ui.ctx()) * std::f32::consts::FRAC_PI_2);
-    let points = [
-        egui::vec2(-2., -4.),
-        egui::vec2(2., 0.),
-        egui::vec2(-2., 4.),
-    ]
-    .map(|point| center + rotation * point);
-    painter.add(egui::Shape::line(points.to_vec(), Stroke::new(1.5, colors.muted)));
+    if let Some(openness) = openness {
+        let center = egui::pos2(rect.right() - HEADER_CHEVRON_WIDTH / 2., rect.center().y);
+        let rotation = egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
+        let points = [
+            egui::vec2(-2., -4.),
+            egui::vec2(2., 0.),
+            egui::vec2(-2., 4.),
+        ]
+        .map(|point| center + rotation * point);
+        painter.add(egui::Shape::line(points.to_vec(), Stroke::new(1.5, colors.muted)));
+    }
     header
 }
 
@@ -5691,7 +5699,7 @@ pub(super) fn inspector_section_with_remove(
         let mut state =
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
         let rect = inspector_header_rect(ui);
-        inspector_header(ui, rect, title, &mut state, true, false);
+        inspector_header(ui, rect, title, id, Some(&mut state), true, false);
         let remove_rect = inspector_header_action_rect(rect);
         let colors = Palette::for_ui(ui);
         let remove = ui
@@ -5739,9 +5747,11 @@ fn inspector_section_sized<R>(
         .map_or(primary, InspectorSection::default_open);
     let has_action = matches!(key, "materials" | "time_cost_estimates");
     let id = ui.make_persistent_id(key);
-    restore_section(ui.ctx(), id, key, default_open);
-    let mut state =
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
+    // A lone section fills its pane without changing its saved disclosure.
+    let mut state = fill_height.is_none().then(|| {
+        restore_section(ui.ctx(), id, key, default_open);
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open)
+    });
 
     ui.scope(|ui| {
         ui.set_min_width(ui.available_width());
@@ -5762,8 +5772,16 @@ fn inspector_section_sized<R>(
             });
         };
 
+        let show_body =
+            |ui: &mut egui::Ui, state: Option<&mut egui::collapsing_header::CollapsingState>| {
+                if let Some(state) = state {
+                    state.show_body_unindented(ui, body);
+                } else {
+                    ui.scope(body);
+                }
+            };
         let header = if let Some(viewport) = sticky_viewport {
-            state.show_body_unindented(ui, body);
+            show_body(ui, state.as_mut());
             // The next section pushes the pinned header out as the body scrolls past.
             let height = natural_rect.height();
             let top = natural_rect
@@ -5780,15 +5798,21 @@ fn inspector_section_sized<R>(
                     .max_rect(rect),
             );
             header_ui.set_clip_rect(viewport.intersect(ui.clip_rect()));
-            let header = inspector_header(&header_ui, rect, title, &mut state, has_action, true);
-            state.store(ui.ctx());
+            let header =
+                inspector_header(&header_ui, rect, title, id, state.as_mut(), has_action, true);
+            if let Some(state) = &state {
+                state.store(ui.ctx());
+            }
             header
         } else {
-            let header = inspector_header(ui, natural_rect, title, &mut state, has_action, false);
-            state.show_body_unindented(ui, body);
+            let header =
+                inspector_header(ui, natural_rect, title, id, state.as_mut(), has_action, false);
+            show_body(ui, state.as_mut());
             header
         };
-        remember_section(ui.ctx(), id, key);
+        if state.is_some() {
+            remember_section(ui.ctx(), id, key);
+        }
         header
     })
 }

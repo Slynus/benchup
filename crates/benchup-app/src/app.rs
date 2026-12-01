@@ -19,6 +19,28 @@ use benchup_core::{
 };
 use std::{collections::BTreeSet, time::Duration};
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::prelude::wasm_bindgen;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(inline_js = "
+export async function toggleFullscreen() {
+    try {
+        if (document.fullscreenElement) {
+            await document.exitFullscreen();
+        } else {
+            await document.documentElement.requestFullscreen();
+        }
+    } catch (error) {
+        console.warn(error);
+    }
+}
+")]
+extern "C" {
+    #[wasm_bindgen(js_name = toggleFullscreen)]
+    fn toggle_fullscreen() -> js_sys::Promise;
+}
+
 fn dv(p: Vec2) -> DVec2 {
     DVec2::new(p.x as f64, p.y as f64)
 }
@@ -3572,6 +3594,37 @@ impl BenchUpApp {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn fullscreen_button(ui: &mut egui::Ui, foreground: Color32) {
+        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+            return;
+        };
+        let fullscreen = document.fullscreen_element().is_some();
+        let (icon, label) = if fullscreen {
+            ("exit_fullscreen", tr!("app.exit_fullscreen"))
+        } else {
+            ("fullscreen", tr!("app.enter_fullscreen"))
+        };
+        let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
+            icons::line_icon(ui.painter(), args.rect.center(), icon, args.fallback_text_color);
+        });
+        let response = ui.add_enabled(
+            fullscreen || document.fullscreen_enabled(),
+            egui::Button::new(icon)
+                .min_size(egui::vec2(32., 32.))
+                .stroke(Stroke::new(1., foreground.gamma_multiply(0.65))),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
+        if response.on_hover_text(label).clicked() {
+            let transition = toggle_fullscreen();
+            let ctx = ui.ctx().clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = wasm_bindgen_futures::JsFuture::from(transition).await;
+                ctx.request_repaint();
+            });
+        }
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let colors = Palette::for_ui(ui);
         let dark = ui.visuals().dark_mode;
@@ -3653,6 +3706,8 @@ impl BenchUpApp {
                     if suggestion.clicked() {
                         crate::system_info::request_issue(&ctx);
                     }
+                    #[cfg(target_arch = "wasm32")]
+                    Self::fullscreen_button(ui, foreground);
                     ui.scope(|ui| {
                         // Use the standard button style for the theme toggle.
                         ui.visuals_mut().widgets.inactive = ctx.global_style().visuals.widgets.inactive;

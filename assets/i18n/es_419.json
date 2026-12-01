@@ -370,6 +370,8 @@
   "app.snapping": "Ajuste",
   "app.stl_stl_millimetres": "STL (.stl; milímetros)…",
   "app.stock_material": "Material de stock",
+  "app.enter_fullscreen": "Entrar en pantalla completa",
+  "app.exit_fullscreen": "Salir de pantalla completa",
   "app.suggest_a_feature": "Sugerir una función",
   "app.suggest_a_feature_on_github": "Sugerir una función en GitHub",
   "app.summarize_matching_parts_and_export_finished_cutting_dimensions": "Resume las piezas coincidentes y exporta las dimensiones finales de corte de la selección o de todo el proyecto.",

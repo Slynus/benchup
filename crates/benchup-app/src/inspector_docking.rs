@@ -1120,6 +1120,15 @@ mod tests {
     }
 
     #[test]
+    fn default_right_sidebar_places_appearance_under_properties() {
+        let layout = InspectorLayout::restore(None, None, &InspectorSection::ALL);
+        let Some(DockLayout::Stack { sections, .. }) = layout.dock else {
+            panic!("expected the default right sidebar stack");
+        };
+        assert!(sections.starts_with(&[InspectorSection::EntityInfo, InspectorSection::Appearance]));
+    }
+
+    #[test]
     fn legacy_orders_and_new_sections_restore_without_reordering_existing_areas() {
         let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert!(old.docking.is_none());

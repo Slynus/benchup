@@ -370,6 +370,8 @@
   "app.snapping": "Aggancio",
   "app.stl_stl_millimetres": "STL (.stl; millimetri)…",
   "app.stock_material": "Materiale grezzo",
+  "app.enter_fullscreen": "Passa a schermo intero",
+  "app.exit_fullscreen": "Esci da schermo intero",
   "app.suggest_a_feature": "Proponi funzione",
   "app.suggest_a_feature_on_github": "Proponi una funzione su GitHub",
   "app.summarize_matching_parts_and_export_finished_cutting_dimensions": "Riepiloga i pezzi corrispondenti ed esporta le dimensioni finite di taglio per la selezione o l'intero progetto.",
