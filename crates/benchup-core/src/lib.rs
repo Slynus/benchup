@@ -132,9 +132,8 @@ impl Tool {
     }
     // Menu placement is separate from interaction: Image uses rectangle
     // inference, while appearing with Text and the measurement tools.
-    pub const MEASUREMENT_MENU: [Self; 5] = [
+    pub const MEASUREMENT_MENU: [Self; 4] = [
         Self::Dimensions,
-        Self::TapeMeasure,
         Self::Protractor,
         Self::Text,
         Self::Image,
@@ -193,11 +192,11 @@ impl Tool {
         Self::Select,
         Self::Sketch,
         Self::Line,
-        Self::Erase,
         Self::Orbit,
         Self::PushPull,
         Self::Move,
         Self::Rotate,
+        Self::TapeMeasure,
         Self::Dimensions,
         Self::Union,
         Self::FollowMe,

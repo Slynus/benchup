@@ -36,7 +36,7 @@ fn push_pull_creates_closed_caps_and_walls_with_color_and_history() {
         assert_eq!(model.face_colors.len(), 6);
         model.validate().unwrap();
         let mut history = History::default();
-        history.record("Push/Pull", before.clone(), &model);
+        history.record("Extrude", before.clone(), &model);
         let after = model.clone();
         assert!(history.undo(&mut model));
         assert_eq!(model, before);
@@ -130,7 +130,7 @@ fn new_face_push_pull_preserves_existing_geometry_and_adds_a_layer() {
         model.validate().unwrap();
         let after = model.clone();
         let mut history = History::default();
-        history.record("Push/Pull", before.clone(), &model);
+        history.record("Extrude", before.clone(), &model);
         assert!(history.undo(&mut model));
         assert_eq!(model, before);
         assert!(history.redo(&mut model));
@@ -162,7 +162,7 @@ fn new_face_inward_pull_trims_the_body_and_merges_previously_created_layers() {
             model.validate().unwrap();
             let after = model.clone();
             let mut history = History::default();
-            history.record("Push/Pull", before.clone(), &model);
+            history.record("Extrude", before.clone(), &model);
             assert!(history.undo(&mut model));
             assert_eq!(model, before);
             assert!(history.redo(&mut model));
@@ -207,7 +207,7 @@ fn new_face_inward_push_merges_branched_layers_with_four_face_seams() {
         model.validate().unwrap();
         let after = model.clone();
         let mut history = History::default();
-        history.record("Push/Pull", before.clone(), &model);
+        history.record("Extrude", before.clone(), &model);
         assert!(history.undo(&mut model));
         assert_eq!(model, before);
         assert!(history.redo(&mut model));
@@ -751,7 +751,7 @@ fn push_pull_across_a_floor_splits_the_surface_before_offset() {
         model.validate().unwrap();
 
         let mut history = History::default();
-        history.record("Push/Pull", before.clone(), &model);
+        history.record("Extrude", before.clone(), &model);
         let after_pull = model.clone();
         assert!(history.undo(&mut model));
         assert_eq!(model, before);
@@ -784,7 +784,7 @@ fn push_pull_across_a_floor_splits_the_surface_before_offset() {
         );
         let before_inset_pull = model.clone();
         model.push_pull_along(inset, -DVec3::Z * 10.).unwrap();
-        history.record("Push/Pull", before_inset_pull, &model);
+        history.record("Extrude", before_inset_pull, &model);
         model.validate().unwrap();
         let final_model = model.clone();
         for _ in 0..5 {
@@ -1001,7 +1001,7 @@ fn pulling_an_offset_inner_face_opens_the_surface_and_preserves_the_rim() {
             model.validate().unwrap();
 
             let mut history = History::default();
-            history.record("Push/Pull", before.clone(), &model);
+            history.record("Extrude", before.clone(), &model);
             let after = model.clone();
             assert!(history.undo(&mut model));
             assert_eq!(model, before);

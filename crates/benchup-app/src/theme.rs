@@ -10,9 +10,19 @@ pub const GREEN: Color32 = Color32::from_rgb(78, 120, 91);
 
 const PREFERENCE_KEY: &str = "benchup.theme.v1";
 const PROJECT_TITLE_FONT: &str = "benchup.project-title.extra-bold";
+const SIDEBAR_TITLE_FONT: &str = "benchup.sidebar-title";
+const ROBOTO_FONT: &str = "benchup.roboto";
 
 pub fn project_title_font() -> FontFamily {
     FontFamily::Name(PROJECT_TITLE_FONT.into())
+}
+
+pub(crate) fn sidebar_title_font(style: &egui::Style) -> FontId {
+    style
+        .text_styles
+        .get(&TextStyle::Name(SIDEBAR_TITLE_FONT.into()))
+        .cloned()
+        .unwrap_or_else(|| TextStyle::Button.resolve(style))
 }
 
 // UI colors are independent of the colors used for model geometry and inference.
@@ -168,7 +178,7 @@ pub fn apply(ctx: &egui::Context) {
         egui::FontData::from_static(include_bytes!("../../../assets/fonts/NotoSansSC-Regular.otf")).into(),
     );
     fonts.font_data.insert(
-        "benchup.roboto".into(),
+        ROBOTO_FONT.into(),
         egui::FontData::from_static(include_bytes!("../../../assets/fonts/Roboto[wdth,wght].ttf")).into(),
     );
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
@@ -176,11 +186,17 @@ pub fn apply(ctx: &egui::Context) {
             .families
             .entry(family)
             .or_default()
-            .extend(["benchup.chinese".into(), "benchup.roboto".into()]);
+            .extend(["benchup.chinese".into(), ROBOTO_FONT.into()]);
     }
     let mut title_fonts = fonts.families[&FontFamily::Proportional].clone();
     title_fonts.insert(0, PROJECT_TITLE_FONT.into());
     fonts.families.insert(project_title_font(), title_fonts);
+    let mut sidebar_fonts = fonts.families[&FontFamily::Proportional].clone();
+    sidebar_fonts.retain(|font| font != ROBOTO_FONT);
+    sidebar_fonts.insert(0, ROBOTO_FONT.into());
+    fonts
+        .families
+        .insert(FontFamily::Name(SIDEBAR_TITLE_FONT.into()), sidebar_fonts);
     ctx.set_fonts(fonts);
     ctx.set_style_of(egui::Theme::Light, style(false));
     ctx.set_style_of(egui::Theme::Dark, style(true));
@@ -245,6 +261,10 @@ fn style(dark: bool) -> egui::Style {
     style.text_styles.insert(
         TextStyle::Button,
         FontId::new(13., FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        TextStyle::Name(SIDEBAR_TITLE_FONT.into()),
+        FontId::new(13., FontFamily::Name(SIDEBAR_TITLE_FONT.into())),
     );
     style
         .text_styles

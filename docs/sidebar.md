@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Developer README](../README.md)
 
-The Model inspector has independent, collapsible sections. Outliner starts on the left. Properties is the first section on the right and starts expanded. The other sections start collapsed. Each area scrolls independently when its sections exceed its height. The current section's header stays at the top until the next section pushes it away. You can still collapse or drag a section by its pinned header.
+The Model inspector has independent, collapsible sections. Outliner starts expanded on the left. Properties is the first section on the right and starts expanded. The other sections start collapsed. Click any section title or its chevron to expand or collapse it, including when the section is alone in its area. Each area scrolls independently when its sections exceed its height. The current section's header stays at the top until the next section pushes it away. You can still collapse or drag a section by its pinned header.
 
 Appearance and Router are independent inspector sections. Select geometry and expand Appearance to choose a paint color or clear the selection’s color.
 
@@ -20,4 +20,4 @@ Tags supports adding, renaming, coloring, assigning, hiding, and deleting tags. 
 
 Display controls axes, inference guides, grid, dimensions, hidden geometry and objects, face styles, X-Ray, color by tag, edge styles, section cuts and fill, face shadows, fog, and environment colors. Sections use a horizontal plane with an adjustable height; shadows use adjustable sun direction, elevation, and darkness rather than geolocation or calendar simulation. Shadows fall only on model faces, including vertical and tilted surfaces, and respect face holes and section cuts. Display settings and tags are saved in `.bup` and `.ketchup` projects and local autosave. **Reset display** restores the defaults.
 
-Time & Cost includes a Router subsection with the router-bit icon. It lists saved routing paths by profile, their total length, and active work time across the whole project. The editable planning defaults are 5 minutes of setup per profile and 1 minute per meter; adjust for material, depth, and passes. Rates and the subsection's disclosure state save immediately. Routing adds active work to the time totals and exported estimate, with no drying time. None profiles are excluded.
+The Router subsection in Time & Cost lists saved routing paths by profile, their total length, and active work time across the whole project. The editable planning defaults are 5 minutes of setup per profile and 1 minute per meter; adjust for material, depth, and passes. Rates and the subsection's disclosure state save immediately. Routing adds active work to the time totals and exported estimate, with no drying time. None profiles are excluded.

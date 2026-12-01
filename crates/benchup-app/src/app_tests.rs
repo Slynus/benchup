@@ -1123,7 +1123,7 @@ fn tool_rail_flyouts_open_on_hover_without_changing_the_tool() {
     let mut h = Harness::new();
     for (label, option) in [
         ("Line", Tool::Rectangle),
-        ("Dimensions", Tool::TapeMeasure),
+        ("Dimensions", Tool::Protractor),
         ("Union", Tool::Intersect),
         ("Advanced", Tool::Scale),
     ] {
@@ -1142,7 +1142,7 @@ fn tool_rail_flyouts_close_after_leaving_parent_and_menu() {
     let mut h = Harness::new();
     for (label, option) in [
         ("Line", Tool::Rectangle),
-        ("Dimensions", Tool::TapeMeasure),
+        ("Dimensions", Tool::Protractor),
         ("Union", Tool::Intersect),
     ] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -1181,8 +1181,6 @@ fn clicking_a_tool_group_reactivates_its_last_used_tool() {
             let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
             let label = if Tool::ADVANCED.contains(&tool) {
                 tr!("follow_me.advanced_tools")
-            } else if tool == Tool::TapeMeasure {
-                tr!("app.tape")
             } else {
                 tool.label()
             };
@@ -1225,11 +1223,11 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
         "Select",
         "Sketch",
         "Line",
-        "Erase",
         "Orbit",
-        "Push/Pull",
+        "Extrude",
         "Move",
         "Rotate",
+        "Measure",
         "Dimensions",
         "Union",
         "Advanced",
@@ -1244,11 +1242,15 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
     assert_eq!(rail_separator_positions(&output).len(), 2);
     assert_eq!(h.app.measurement_tool, Tool::Dimensions);
     assert_eq!(h.app.solid_tool, Tool::Union);
+    h.click(text_position(&output, "Measure"));
+    assert_eq!(h.app.tool, Tool::TapeMeasure);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert_eq!(h.app.measurement_tool, Tool::Dimensions);
     let rail = text_position(&output, "Dimensions");
-    for tool in Tool::MEASURING {
+    for tool in Tool::MEASUREMENT_MENU {
         h.click(rail);
         let menu = h.frame(vec![], egui::Modifiers::NONE);
-        for option in Tool::MEASURING {
+        for option in Tool::MEASUREMENT_MENU {
             assert_menu_icon(&menu, option.label());
         }
         h.click(menu_text_position(&menu, tool.label()));
@@ -1261,7 +1263,8 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
     h.key(Key::I);
     assert_eq!(h.app.measurement_tool, Tool::Dimensions);
     h.key(Key::T);
-    assert_eq!(h.app.measurement_tool, Tool::TapeMeasure);
+    assert_eq!(h.app.tool, Tool::TapeMeasure);
+    assert_eq!(h.app.measurement_tool, Tool::Dimensions);
     h.key(Key::A);
     assert_eq!(h.app.measurement_tool, Tool::Protractor);
     assert!(h.app.doc.model.edges.is_empty());
@@ -3915,7 +3918,7 @@ fn push_pull_pointer_preview_numeric_commit_cancel_and_undo() {
     modeling_number(&mut h, "2");
     assert!(h.app.modeling.is_none());
     assert_eq!(h.app.doc.model.faces.len(), 6);
-    assert_eq!(h.app.doc.history.undo_label(), Some("Push/Pull"));
+    assert_eq!(h.app.doc.history.undo_label(), Some("Extrude"));
     assert_ne!(h.app.selected, BTreeSet::from([face]));
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model, original);
@@ -3999,7 +4002,7 @@ fn push_pull_locked_axes_constrain_pointer_previews_and_typed_commits() {
         h.key(Key::Enter);
         assert!(h.app.modeling.is_none());
         check(&h.app.doc.model, axis.vector() * distance);
-        assert_eq!(h.app.doc.history.undo_label(), Some("Push/Pull"));
+        assert_eq!(h.app.doc.history.undo_label(), Some("Extrude"));
         h.app.undo(&h.ctx, false);
         assert_eq!(h.app.doc.model, before);
     }
@@ -4097,7 +4100,7 @@ fn offset_then_push_down_previews_and_commits_an_open_recess() {
     let (floor, _, point) = h.app.doc.model.nearest_face(ray).unwrap();
     assert!(point.distance(DVec3::new(2., 2., -1.)) < 1e-6);
     assert_eq!(h.app.selected, BTreeSet::from([floor]));
-    assert_eq!(h.app.doc.history.undo_label(), Some("Push/Pull"));
+    assert_eq!(h.app.doc.history.undo_label(), Some("Extrude"));
     h.app.doc.model.validate().unwrap();
     let after = h.app.doc.model.clone();
     h.app.undo(&h.ctx, false);
@@ -6952,7 +6955,7 @@ fn push_pull_snaps_to_another_groups_edge_and_honors_preferences() {
             .values()
             .any(|v| (v.position.z - 2.5).abs() < 1e-7 && v.position.x <= 4.)
     );
-    assert_eq!(h.app.doc.history.undo_label(), Some("Push/Pull"));
+    assert_eq!(h.app.doc.history.undo_label(), Some("Extrude"));
 }
 
 #[test]

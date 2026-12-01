@@ -7,7 +7,7 @@ const FRAME_INSET: f32 = 7.;
 const SCROLLBAR_HEIGHT: f32 = 6.;
 
 // Separate creation and navigation from modeling, then separate the utility tools.
-pub(super) const DEFAULT_SEPARATORS: [usize; 2] = [5, 8];
+pub(super) const DEFAULT_SEPARATORS: [usize; 2] = [4, 7];
 
 impl BenchUpApp {
     fn tool_rail_width(&self) -> f32 {
@@ -385,7 +385,6 @@ impl BenchUpApp {
         }
         let label = match slot {
             Tool::FollowMe => tr!("follow_me.advanced_tools"),
-            _ if tool == Tool::TapeMeasure => tr!("app.tape"),
             _ => tool.label(),
         };
         response.widget_info(|| {

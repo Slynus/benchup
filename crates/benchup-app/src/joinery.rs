@@ -816,7 +816,7 @@ impl BenchUpApp {
         let scroll = sidebar::restored_scroll_area(
             ui, "connections/wood_joinery",
             egui::ScrollArea::vertical().id_salt("wood_joinery_scroll")
-                .content_margin(18)
+                .content_margin(sidebar::INSPECTOR_MARGIN)
                 .auto_shrink([false, false]),
         ).show(ui, |ui| {
             sidebar::inspector_section(ui, tr!("joinery.wood_joinery"), "connections/wood_joinery", true, |ui| {

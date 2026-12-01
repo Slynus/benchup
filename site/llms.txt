@@ -8,8 +8,8 @@ BenchUp helps woodworkers, furniture makers, and DIY builders model shelves, tab
 
 - License and price: MIT, free and open source.
 - Platforms: Windows x64, macOS Apple Silicon and Intel, Linux x64, and desktop browsers with hardware acceleration and WebGPU or WebGL2. Use a mouse and keyboard.
-- Modeling: lines, rectangles, circles, polygons, freehand outlines, Push/Pull, Move, Scale, Offset, and Paint.
-- Precision: exact lengths, geometry and axis snapping, Tape Measure, Protractor, and Dimensions.
+- Modeling: lines, rectangles, circles, polygons, freehand outlines, Extrude, Move, Scale, Offset, and Paint.
+- Precision: exact lengths, geometry and axis snapping, Measure, Protractor, and Dimensions.
 - Organization: groups, reusable components, and tags; undo and redo.
 - Wood joinery: mortise-and-tenon, half-lap, tongue-and-groove, rabbet, dovetail, and finger joints, including angled connections. Adjust dimensions and clearance with live previews; dynamic joints update when either board moves. Inspect machining diagnostics and cut guides; trim excess material while keeping source boards editable.
 - Wood grain orientation: set grain direction on groups and components and display grain-direction guides across the assembly. Orientation is saved with the project and follows part rotation.

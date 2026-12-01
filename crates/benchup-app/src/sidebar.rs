@@ -373,6 +373,41 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn hiding_erase_preserves_saved_tool_order_and_separator_boundaries() {
+        use eframe::Storage as _;
+
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        storage.set_string(
+            PREFERENCE_KEY,
+            "(tool_rail_order:[line,erase,select,orbit],tool_rail_order_revision:2,tool_rail_separators:[1,2,3,4])".to_owned(),
+        );
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(
+            &app.tool_rail_order[..4],
+            &[Tool::Line, Tool::Select, Tool::Sketch, Tool::Orbit]
+        );
+        assert!(!app.tool_rail_order.contains(&Tool::Erase));
+        assert_eq!(app.tool_rail_separators, vec![1, 3, 4]);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+        assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+
+        storage.set_string(
+            PREFERENCE_KEY,
+            "(tool_rail_order:[line,erase,select,orbit])".to_owned(),
+        );
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.tool_rail_separators, tool_rail::DEFAULT_SEPARATORS);
+    }
+
+    #[test]
     fn follow_me_options_and_advanced_tool_slot_restore_without_a_model_edit() {
         let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(old.follow_me, follow_me::Preferences::default());
@@ -728,6 +763,47 @@ mod guide_preference_tests {
             assert_eq!(restored.push_pull_new_faces, mode);
             assert!(!restored.project.modified);
         }
+    }
+
+    #[test]
+    fn measure_gets_its_own_slot_and_remembers_a_custom_position() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let legacy = InspectorPreferences {
+            tool_rail_order: vec![Tool::Dimensions, Tool::Orbit, Tool::Select],
+            tool_rail_order_revision: 2,
+            tool_rail_separators: Some(vec![0, 1, 3]),
+            tools: ToolPreferences {
+                active: Tool::TapeMeasure,
+                measurement: Tool::TapeMeasure,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(app.tool, Tool::TapeMeasure);
+        assert_eq!(app.measurement_tool, Tool::Dimensions);
+        assert_eq!(
+            &app.tool_rail_order[..5],
+            &[Tool::TapeMeasure, Tool::Dimensions, Tool::Orbit, Tool::Select, Tool::Sketch]
+        );
+        assert_eq!(app.tool_rail_separators, vec![0, 2, 5]);
+
+        app.reorder_rail_tool(Tool::TapeMeasure, Tool::RAIL.len());
+        app.set_tool(Tool::Protractor);
+        app.set_tool(Tool::TapeMeasure);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.tool_rail_order.last(), Some(&Tool::TapeMeasure));
+        assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+        assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+        assert_eq!(restored.tool, Tool::TapeMeasure);
+        assert_eq!(restored.measurement_tool, Tool::Protractor);
     }
 
     #[test]
@@ -1131,14 +1207,21 @@ impl BenchUpApp {
         };
         let mut order = preferences.tool_rail_order.clone();
         let mut separators = preferences.tool_rail_separators.clone();
-        if !order.contains(&Tool::Sketch)
-            && let Some(index) = order.iter().position(|&tool| tool == Tool::Select)
-        {
-            order.insert(index + 1, Tool::Sketch);
-            if let Some(boundaries) = &mut separators {
-                for boundary in boundaries {
-                    if *boundary > index {
-                        *boundary = boundary.saturating_add(1);
+        // Introduce each new slot beside its neighbor in older layouts. A separator
+        // before or after the old neighbor stays on the same side of the pair.
+        for (new_tool, neighbor, after_neighbor) in [
+            (Tool::Sketch, Tool::Select, true),
+            (Tool::TapeMeasure, Tool::Dimensions, false),
+        ] {
+            if !order.contains(&new_tool)
+                && let Some(index) = order.iter().position(|&tool| tool == neighbor)
+            {
+                order.insert(index + usize::from(after_neighbor), new_tool);
+                if let Some(boundaries) = &mut separators {
+                    for boundary in boundaries {
+                        if *boundary > index {
+                            *boundary = boundary.saturating_add(1);
+                        }
                     }
                 }
             }
@@ -1863,10 +1946,7 @@ mod preference_tests {
                         },
                     );
                     let header = panel.inner;
-                    let rect = Rect::from_center_size(
-                        egui::pos2(header.rect.right() - 22., header.rect.center().y),
-                        egui::vec2(32., 32.),
-                    );
+                    let rect = inspector_header_action_rect(header.rect);
                     let mut action = ui.new_child(
                         egui::UiBuilder::new()
                             .id_salt("test_estimate_menu")
@@ -1875,7 +1955,8 @@ mod preference_tests {
                     );
                     let clicked = egui::menu::MenuButton::from_button(
                         egui::Button::new(icons::ellipsis_atom(Palette::for_ui(&action).muted))
-                            .min_size(rect.size()),
+                            .min_size(rect.size())
+                            .sense(Sense::click_and_drag()),
                     )
                     .ui(&mut action, |ui| {
                         let _ = ui.button("PDF");
@@ -1921,7 +2002,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn outliner_search_fills_section_width_and_abuts_header() {
+    fn outliner_search_fills_section_width_below_header() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let mut header = Rect::NOTHING;
@@ -1945,7 +2026,7 @@ mod preference_tests {
             .rect;
         assert!((search.left() - header.left()).abs() <= 1.);
         assert!((search.right() - header.right()).abs() <= 1.);
-        assert!((search.top() - header.bottom()).abs() <= 1.);
+        assert!((search.top() - header.bottom() - 4.).abs() <= 1.);
     }
     use eframe::Storage;
 
@@ -2469,7 +2550,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn lone_sections_fill_the_area_stay_open_and_preserve_the_saved_disclosure() {
+    fn lone_sections_fill_the_area_when_open_and_persist_chevron_clicks() {
         fn render(
             ctx: &egui::Context,
             size: Vec2,
@@ -2496,7 +2577,7 @@ mod preference_tests {
                         "Components",
                         "components",
                         true,
-                        fill.then_some(size),
+                        fill.then_some(size.y),
                         Some(Rect::from_min_size(Pos2::ZERO, size + Vec2::splat(48.))),
                         |ui| {
                             body_visible = true;
@@ -2510,43 +2591,43 @@ mod preference_tests {
             (body_visible, panel, header)
         }
         let ctx = egui::Context::default();
-        set_section_open(&ctx, "components", false);
+        ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
         let size = egui::vec2(320., 400.);
-        assert!(!render(&ctx, size, false, vec![]).0);
-        let (body_visible, panel, header) = render(&ctx, size, true, vec![]);
-        assert!(body_visible);
-        assert!((panel.size() - size).length() < 0.5, "{panel:?}");
-        for pressed in [true, false] {
-            assert!(
+        let (visible, panel, header) = render(&ctx, size, true, vec![]);
+        assert!(!visible);
+        assert_eq!(panel.height(), header.height());
+        let chevron = egui::pos2(header.right() - HEADER_CHEVRON_WIDTH / 2., header.center().y);
+        let click_chevron = |ctx: &egui::Context| {
+            for pressed in [true, false] {
                 render(
-                    &ctx,
+                    ctx,
                     size,
                     true,
                     vec![
-                        egui::Event::PointerMoved(header.center()),
+                        egui::Event::PointerMoved(chevron),
                         egui::Event::PointerButton {
-                            pos: header.center(),
+                            pos: chevron,
                             button: egui::PointerButton::Primary,
                             pressed,
                             modifiers: egui::Modifiers::NONE,
                         },
                     ]
-                )
-                .0
-            );
-        }
-        let resized = egui::vec2(260., 600.);
-        let (body_visible, panel, _) = render(&ctx, resized, true, vec![]);
+                );
+            }
+        };
+        click_chevron(&ctx);
+        let (body_visible, panel, _) = render(&ctx, size, true, vec![]);
         assert!(body_visible);
-        assert!((panel.size() - resized).length() < 0.5, "{panel:?}");
-        assert!(!render(&ctx, resized, false, vec![]).0);
+        assert!((panel.size() - size).length() < 0.5, "{panel:?}");
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let mut storage = SavedPreferences::default();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
         let restored_ctx = egui::Context::default();
-        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
-        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
-        assert!(!render(&restored_ctx, resized, false, vec![]).0);
+        app.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        assert!(render(&restored_ctx, size, false, vec![]).0);
+        click_chevron(&ctx);
+        assert!(!render(&ctx, size, true, vec![]).0);
         assert!(!app.project.modified);
     }
 
@@ -4840,10 +4921,10 @@ mod preference_tests {
                 },
                 |ui| {
                     ui.set_width(400.);
-                    let origin = ui.next_widget_position() + egui::vec2(2., 2.);
-                    let height = (ui.text_style_height(&egui::TextStyle::Button) + 14.)
-                        .max(32.);
-                    header = Rect::from_min_size(origin, egui::vec2(396., height));
+                    let origin = ui.next_widget_position();
+                    let height =
+                        (ui.text_style_height(&egui::TextStyle::Button) + 16.).max(36.);
+                    header = Rect::from_min_size(origin, egui::vec2(400., height));
                     removed = inspector_section_with_remove(ui, "80 grit", KEY, |ui| {
                         ui.text_label("Sanding controls");
                     });
@@ -4887,7 +4968,7 @@ mod preference_tests {
         };
         assert!(open(&ctx));
         // Arrow, title, and blank header space each toggle exactly once.
-        for x in [10., 60., 240.] {
+        for x in [10., 60., 240., header.width() - HEADER_CHEVRON_WIDTH / 2.] {
             let pos = egui::pos2(header.left() + x, header.center().y);
             assert!(!click(&ctx, pos));
             assert!(!open(&ctx));
@@ -4896,10 +4977,7 @@ mod preference_tests {
         }
         assert!(click(
             &ctx,
-            egui::pos2(
-                header.right() - 22.,
-                header.center().y,
-            ),
+            inspector_header_action_rect(header).center(),
         ));
         assert!(open(&ctx));
         click(&ctx, header.center());
@@ -5483,192 +5561,128 @@ fn face_style_picker(ui: &mut egui::Ui, current: &mut FaceStyle) {
     });
 }
 
-fn inspector_icon_color(ui: &egui::Ui, id: &str) -> Color32 {
-    // Keep each section's hue consistent, with lighter strokes on dark surfaces.
-    let (light, dark) = match icons::section_icon(id) {
-        "outliner" => ([48, 111, 173], [131, 185, 239]),
-        "history" => ([117, 105, 155], [181, 169, 219]),
-        "entity_info" => ([17, 129, 133], [103, 207, 211]),
-        "units" => ([67, 131, 68], [143, 205, 144]),
-        "time_cost_estimates" => ([183, 92, 19], [242, 170, 100]),
-        "materials" | "connections/wood_joinery" => ([160, 111, 22], [230, 190, 104]),
-        "time_estimates_sanding" => ([160, 111, 22], [230, 190, 104]),
-        "time_estimates_finishing" | "settings/stock/finishes" => ([126, 83, 183], [188, 153, 239]),
-        "time_estimates_pre_stain" => ([17, 129, 133], [103, 207, 211]),
-        "time_estimates_stain" => ([183, 92, 19], [242, 170, 100]),
-        "time_estimates_varnish" => ([67, 131, 68], [143, 205, 144]),
-        "components" => ([126, 83, 183], [188, 153, 239]),
-        "tags" => ([160, 111, 22], [230, 190, 104]),
-        "display" => ([198, 76, 58], [246, 142, 125]),
-        "view" | "view_camera" => ([48, 111, 173], [131, 185, 239]),
-        "edge_style" | "connections/fasteners" => ([88, 109, 135], [159, 181, 209]),
-        "sections" => ([176, 67, 113], [237, 142, 181]),
-        "shadows" => ([183, 92, 19], [242, 170, 100]),
-        "fog" => ([117, 105, 155], [181, 169, 219]),
-        "display_environment" => ([67, 131, 68], [143, 205, 144]),
-        _ => return Palette::for_ui(ui).green,
+pub(super) const INSPECTOR_MARGIN: i8 = 10;
+
+const HEADER_CHEVRON_WIDTH: f32 = 36.;
+const HEADER_ACTION_SIZE: f32 = 32.;
+
+fn inspector_header_rect(ui: &mut egui::Ui) -> Rect {
+    let height = (ui.text_style_height(&egui::TextStyle::Button) + 16.).max(36.);
+    ui.allocate_space(egui::vec2(ui.available_width(), height)).1
+}
+
+fn inspector_header_action_rect(header: Rect) -> Rect {
+    Rect::from_center_size(
+        egui::pos2(
+            header.right() - HEADER_CHEVRON_WIDTH - HEADER_ACTION_SIZE / 2.,
+            header.center().y,
+        ),
+        Vec2::splat(HEADER_ACTION_SIZE),
+    )
+}
+
+fn inspector_header(
+    ui: &egui::Ui,
+    rect: Rect,
+    title: &str,
+    state: &mut egui::collapsing_header::CollapsingState,
+    has_action: bool,
+    sticky: bool,
+) -> egui::Response {
+    let colors = Palette::for_ui(ui);
+    let id = state.id();
+    let sense = if sticky {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
     };
-    let [r, g, b] = if ui.visuals().dark_mode { dark } else { light };
-    Color32::from_rgb(r, g, b)
-}
-
-// Shared by regular inspector sections and removable sanding-grit sections.
-fn inspector_header_style(ui: &mut egui::Ui, primary: bool, lone: bool) {
-    let colors = Palette::for_ui(ui);
-    ui.spacing_mut().button_padding = egui::vec2(10., if primary { 10. } else { 7. });
-    ui.spacing_mut().indent = if lone { 34. } else { 52. };
-    let visuals = ui.visuals_mut();
-    visuals.collapsing_header_frame = true;
-    for widget in [
-        &mut visuals.widgets.inactive,
-        &mut visuals.widgets.hovered,
-        &mut visuals.widgets.active,
-    ] {
-        widget.corner_radius = egui::CornerRadius::same(if primary { 7 } else { 4 });
-        widget.bg_stroke = Stroke::NONE;
-        widget.expansion = 0.;
+    let mut header = ui.interact(rect, id, sense);
+    if header.clicked() {
+        state.toggle(ui);
+        header.mark_changed();
     }
-    visuals.widgets.inactive.weak_bg_fill = if primary { colors.canvas } else { colors.paper };
-    visuals.widgets.hovered.weak_bg_fill = colors.hovered;
-    visuals.widgets.active.weak_bg_fill = colors.selected;
-}
+    header.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), title)
+    });
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_expanded(state.is_open());
+    });
 
-fn inspector_disclosure_icon(ui: &egui::Ui, center: Pos2, openness: f32, icon: &str) {
-    let colors = Palette::for_ui(ui);
-    icons::line_icon(
-        ui.painter(),
-        center + egui::vec2(24., 0.),
-        icon,
-        inspector_icon_color(ui, icon),
+    let painter = ui.painter();
+    if sticky {
+        // Cover any content that has scrolled underneath the pinned header.
+        painter.rect_filled(rect, 0, colors.surface);
+    }
+    let visuals = ui.style().interact(&header);
+    painter.rect_filled(rect, 6, visuals.weak_bg_fill);
+
+    let title_left = rect.left() + 2.;
+    let title_right = if has_action {
+        inspector_header_action_rect(rect).left()
+    } else {
+        rect.right() - HEADER_CHEVRON_WIDTH
+    };
+    let title = RichText::new(title)
+        .font(crate::theme::sidebar_title_font(ui.style()))
+        .variation(b"wght", 600.);
+    let galley = egui::WidgetText::from(title).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (title_right - title_left).max(0.),
+        egui::TextStyle::Button,
     );
-    let rotation = egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
+    painter.galley(
+        egui::pos2(title_left, rect.center().y - galley.size().y * 0.5),
+        galley,
+        colors.ink,
+    );
+
+    let center = egui::pos2(rect.right() - HEADER_CHEVRON_WIDTH / 2., rect.center().y);
+    let rotation =
+        egui::emath::Rot2::from_angle(state.openness(ui.ctx()) * std::f32::consts::FRAC_PI_2);
     let points = [
         egui::vec2(-2., -4.),
         egui::vec2(2., 0.),
         egui::vec2(-2., 4.),
     ]
     .map(|point| center + rotation * point);
-    ui.painter().add(egui::Shape::line(
-        points.to_vec(),
-        Stroke::new(
-            1.6,
-            if openness > 0. {
-                colors.green
-            } else {
-                colors.muted
-            },
-        ),
-    ));
+    painter.add(egui::Shape::line(points.to_vec(), Stroke::new(1.5, colors.muted)));
+    header
 }
 
-// Keep egui's disclosure behavior, animation, and accessibility while giving
-// inspector groups a shared surface and a full-width click target.
 pub(super) fn inspector_section_with_remove(
     ui: &mut egui::Ui,
     title: &str,
     key: &str,
     contents: impl FnOnce(&mut egui::Ui),
 ) -> bool {
-    let colors = Palette::for_ui(ui);
-    let mut remove = false;
     ui.push_id(key, |ui| {
-        egui::Frame::new()
-            .fill(colors.surface)
-            .stroke(Stroke::new(1., colors.border))
-            .corner_radius(5)
-            .inner_margin(1)
-            .show(ui, |ui| {
-                let id = ui.make_persistent_id(key);
-                restore_section(ui.ctx(), id, key, true);
-                let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    id,
-                    true,
-                );
-                ui.set_min_width(ui.available_width());
-                ui.scope(|ui| {
-                    let button_style = ui.style().as_ref().clone();
-                    inspector_header_style(ui, false, false);
-                    let height = (ui.text_style_height(&egui::TextStyle::Button)
-                        + ui.spacing().button_padding.y * 2.)
-                        .max(32.);
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), height),
-                        Sense::hover(),
-                    );
-                    let remove_rect = Rect::from_center_size(
-                        egui::pos2(rect.right() - 22., rect.center().y),
-                        Vec2::splat(32.),
-                    );
-                    let header_rect = Rect::from_min_max(
-                        rect.min,
-                        egui::pos2(
-                            remove_rect.left() - ui.spacing().item_spacing.x,
-                            rect.bottom(),
-                        ),
-                    );
-                    let mut header = ui.interact(header_rect, id, Sense::click());
-                    if header.clicked() {
-                        state.toggle(ui);
-                        header.mark_changed();
-                    }
-                    header.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::DisclosureTriangle,
-                            ui.is_enabled(),
-                            title,
-                        )
-                    });
-                    ui.ctx().accesskit_node_builder(id, |node| {
-                        node.set_expanded(state.is_open());
-                    });
-                    let visuals = ui.style().interact(&header);
-                    ui.painter()
-                        .rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
-                    let galley = egui::WidgetText::from(RichText::new(title).strong()).into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Truncate),
-                        (header_rect.width() - ui.spacing().indent).max(0.),
-                        egui::TextStyle::Button,
-                    );
-                    ui.painter().galley(
-                        egui::pos2(
-                            rect.left() + ui.spacing().indent,
-                            rect.center().y - galley.size().y * 0.5,
-                        ),
-                        galley,
-                        visuals.text_color(),
-                    );
-                    inspector_disclosure_icon(
-                        ui,
-                        egui::pos2(rect.left() + 14., rect.center().y),
-                        state.openness(ui.ctx()),
-                        "time_estimates_sanding",
-                    );
-                    *ui.style_mut() = button_style;
-                    // Match the section menu's 32px target and 24px painted outline.
-                    let widgets = &mut ui.visuals_mut().widgets;
-                    widgets.inactive.expansion = -4.;
-                    widgets.hovered.expansion = -4.;
-                    widgets.active.expansion = -4.;
-                    widgets.open.expansion = -4.;
-                    remove = ui
-                        .put(
-                            remove_rect,
-                            egui::Button::new(RichText::new(tr!("sidebar.format")).color(colors.muted))
-                                .min_size(remove_rect.size()),
-                        )
-                        .on_hover_text(tr!("sidebar.remove_this_grit"))
-                        .clicked();
-                });
-                state.show_body_unindented(ui, |ui| {
-                    egui::Frame::new().inner_margin(10).show(ui, contents);
-                });
-                remember_section(ui.ctx(), id, key);
-            });
-    });
-    ui.add_space(1.);
-    remove
+        let id = ui.make_persistent_id(key);
+        restore_section(ui.ctx(), id, key, true);
+        let mut state =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        let rect = inspector_header_rect(ui);
+        inspector_header(ui, rect, title, &mut state, true, false);
+        let remove_rect = inspector_header_action_rect(rect);
+        let colors = Palette::for_ui(ui);
+        let remove = ui
+            .put(
+                remove_rect,
+                egui::Button::new(RichText::new(tr!("sidebar.format")).color(colors.muted))
+                    .min_size(remove_rect.size())
+                    .stroke(Stroke::NONE),
+            )
+            .on_hover_text(tr!("sidebar.remove_this_grit"))
+            .clicked();
+        state.show_body_unindented(ui, |ui| {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(4, 0))
+                .show(ui, contents);
+        });
+        remember_section(ui.ctx(), id, key);
+        remove
+    })
+    .inner
 }
 
 pub(super) fn inspector_section<R>(
@@ -5681,261 +5695,96 @@ pub(super) fn inspector_section<R>(
     inspector_section_sized(ui, title, id, primary, None, None, contents)
 }
 
-// A lone docked section fills its area and has a fixed-open, draggable header.
-// Its usual disclosure state is left untouched for when it rejoins a stack.
 fn inspector_section_sized<R>(
     ui: &mut egui::Ui,
     title: &str,
-    id: &'static str,
+    key: &'static str,
     primary: bool,
-    fill_size: Option<Vec2>,
+    fill_height: Option<f32>,
     sticky_viewport: Option<Rect>,
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<egui::Response> {
     let default_open = InspectorSection::ALL
         .into_iter()
-        .find(|section| section.id() == id)
+        .find(|section| section.id() == key)
         .map_or(primary, InspectorSection::default_open);
-    let body_margin = if id == "outliner" {
-        egui::Margin {
-            bottom: 10,
-            ..egui::Margin::same(0)
-        }
-    } else {
-        egui::Margin::same(10)
-    };
-    let header_action_width = if matches!(id, "materials" | "time_cost_estimates") {
-        44.
-    } else {
-        0.
-    };
-    let colors = Palette::for_ui(ui);
-    let icon_color = inspector_icon_color(ui, id);
-    let body_style = ui.style().as_ref().clone();
-    let frame = egui::Frame::new()
-        .fill(colors.surface)
-        .stroke(Stroke::new(1., colors.border))
-        .corner_radius(if primary { 8 } else { 5 })
-        .inner_margin(1)
-        .shadow(if primary {
-            egui::epaint::Shadow {
-                offset: [0, 2],
-                blur: 5,
-                spread: 0,
-                color: Color32::from_black_alpha(12),
-            }
-        } else {
-            egui::epaint::Shadow::NONE
-        });
-    let content_size = fill_size.map(|size| (size - frame.total_margin().sum()).max(Vec2::ZERO));
-    let response = frame.show(ui, |ui| {
+    let has_action = matches!(key, "materials" | "time_cost_estimates");
+    let id = ui.make_persistent_id(key);
+    restore_section(ui.ctx(), id, key, default_open);
+    let mut state =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
+
+    ui.scope(|ui| {
         ui.set_min_width(ui.available_width());
-        if let Some(size) = content_size {
-            ui.set_min_size(size);
-        }
-        ui.scope(|ui| {
-            inspector_header_style(ui, primary, fill_size.is_some());
-            if id == "outliner" {
-                ui.spacing_mut().item_spacing.y = 0.;
-            }
-            if let Some(viewport) = sticky_viewport {
-                let header_style = ui.style().clone();
-                let height = (ui.text_style_height(&egui::TextStyle::Button)
-                    + ui.spacing().button_padding.y * 2.)
-                    .max(ui.spacing().interact_size.y);
-                let (_, natural_rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
-                let header_id = ui.make_persistent_id(id);
-                let mut state = fill_size.is_none().then(|| {
-                    restore_section(ui.ctx(), header_id, id, default_open);
-                    egui::collapsing_header::CollapsingState::load_with_default_open(
-                        ui.ctx(),
-                        header_id,
-                        default_open,
-                    )
-                });
-                let openness = state.as_ref().map_or(1., |state| state.openness(ui.ctx()));
-                *ui.style_mut() = body_style;
-                let body = |ui: &mut egui::Ui| {
-                    egui::Frame::new().inner_margin(body_margin).show(ui, |ui| {
-                        if fill_size.is_some() {
-                            ui.set_min_size(ui.available_size());
-                        }
-                        contents(ui)
-                    });
-                };
-                if let Some(state) = &mut state {
-                    state.show_body_unindented(ui, body);
-                } else {
-                    body(ui);
+        let body_margin = if key == "outliner" {
+            ui.spacing_mut().item_spacing.y = 4.;
+            egui::Margin::ZERO
+        } else {
+            egui::Margin::symmetric(4, 0)
+        };
+        let natural_rect = inspector_header_rect(ui);
+        let body = |ui: &mut egui::Ui| {
+            egui::Frame::NONE.inner_margin(body_margin).show(ui, |ui| {
+                if let Some(height) = fill_height {
+                    let bottom = natural_rect.top() + height;
+                    ui.set_min_height((bottom - ui.cursor().min.y).max(0.));
                 }
-                // Constrain the pinned header to its own section, so the next
-                // section pushes it out as the end of the body scrolls past.
-                let top = natural_rect
-                    .top()
-                    .max(viewport.top())
-                    .min(ui.min_rect().bottom() - height);
-                let rect = natural_rect.translate(egui::vec2(0., top - natural_rect.top()));
-                let layer = egui::LayerId::new(ui.layer_id().order, header_id.with("sticky"));
-                ui.ctx().set_sublayer(ui.layer_id(), layer);
-                let mut header_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt("sticky_header")
-                        .layer_id(layer)
-                        .max_rect(rect),
-                );
-                header_ui.set_clip_rect(viewport.intersect(ui.clip_rect()));
-                header_ui.set_style(header_style);
-                let interaction_rect = Rect::from_min_max(
-                    rect.min,
-                    egui::pos2(
-                        (rect.right() - header_action_width).max(rect.left()),
-                        rect.bottom(),
-                    ),
-                );
-                let mut header =
-                    header_ui.interact(interaction_rect, header_id, Sense::click_and_drag());
-                header.rect = rect;
-                if let Some(state) = &mut state {
-                    if header.clicked() {
-                        state.toggle(&header_ui);
-                        header.mark_changed();
-                    }
-                    state.store(ui.ctx());
-                    remember_section(ui.ctx(), header_id, id);
-                    ui.ctx().accesskit_node_builder(header_id, |node| {
-                        node.set_expanded(state.is_open());
-                    });
-                }
-                header.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        if state.is_some() {
-                            egui::Role::DisclosureTriangle
-                        } else {
-                            egui::Role::Group
-                        },
-                        ui.is_enabled(),
-                        title,
-                    )
-                });
-                let visuals = header_ui.style().interact(&header);
-                header_ui
-                    .painter()
-                    .rect_filled(rect, 7, visuals.weak_bg_fill);
-                let galley = egui::WidgetText::from(RichText::new(title).strong()).into_galley(
-                    &header_ui,
-                    Some(egui::TextWrapMode::Truncate),
-                    (rect.width() - header_ui.spacing().indent - header_action_width).max(0.),
-                    egui::TextStyle::Button,
-                );
-                header_ui.painter().galley(
-                    egui::pos2(
-                        rect.left() + header_ui.spacing().indent,
-                        rect.center().y - galley.size().y * 0.5,
-                    ),
-                    galley,
-                    visuals.text_color(),
-                );
-                let center = egui::pos2(
-                    rect.left() + header_ui.spacing().indent / 2. - 12.,
-                    rect.center().y,
-                );
-                icons::line_icon(
-                    header_ui.painter(),
-                    egui::pos2(
-                        rect.left() + header_ui.spacing().indent - 14.,
-                        rect.center().y,
-                    ),
-                    id,
-                    icon_color,
-                );
-                if state.is_some() {
-                    let rotation =
-                        egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
-                    let points = [
-                        egui::vec2(-2., -4.),
-                        egui::vec2(2., 0.),
-                        egui::vec2(-2., 4.),
-                    ]
-                    .map(|point| center + rotation * point);
-                    header_ui.painter().add(egui::Shape::line(
-                        points.to_vec(),
-                        Stroke::new(
-                            1.6,
-                            if openness > 0. {
-                                colors.green
-                            } else {
-                                colors.muted
-                            },
-                        ),
-                    ));
-                }
-                return header;
-            }
-            if fill_size.is_some() {
-                let height = ui.text_style_height(&egui::TextStyle::Button)
-                    + ui.spacing().button_padding.y * 2.;
-                let (rect, header) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), height),
-                    Sense::click_and_drag(),
-                );
-                header.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Group, ui.is_enabled(), title)
-                });
-                let visuals = ui.style().interact(&header);
-                ui.painter().rect_filled(rect, 7, visuals.weak_bg_fill);
-                let galley = egui::WidgetText::from(RichText::new(title).strong()).into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Truncate),
-                    (rect.width() - ui.spacing().indent - header_action_width).max(0.),
-                    egui::TextStyle::Button,
-                );
-                ui.painter().galley(
-                    egui::pos2(
-                        rect.left() + ui.spacing().indent,
-                        rect.center().y - galley.size().y * 0.5,
-                    ),
-                    galley,
-                    visuals.text_color(),
-                );
-                icons::line_icon(
-                    ui.painter(),
-                    egui::pos2(rect.left() + ui.spacing().indent - 14., rect.center().y),
-                    id,
-                    icon_color,
-                );
-                *ui.style_mut() = body_style;
-                egui::Frame::new().inner_margin(body_margin).show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    contents(ui)
-                });
-                return header;
-            }
-            let open = restored_header_open(ui, id, default_open);
-            let header = egui::CollapsingHeader::new(RichText::new(title).strong())
-                .id_salt(id)
-                .default_open(default_open)
-                .open(open)
-                .icon(move |ui, openness, response| {
-                    let center = response.rect.center() - egui::vec2(12., 0.);
-                    inspector_disclosure_icon(ui, center, openness, id);
-                })
-                .show_unindented(ui, |ui| {
-                    *ui.style_mut() = body_style;
-                    egui::Frame::new()
-                        .inner_margin(body_margin)
-                        .show(ui, contents)
-                        .inner
-                })
-                .header_response;
-            remember_section(ui.ctx(), header.id, id);
+                contents(ui)
+            });
+        };
+
+        let header = if let Some(viewport) = sticky_viewport {
+            state.show_body_unindented(ui, body);
+            // The next section pushes the pinned header out as the body scrolls past.
+            let height = natural_rect.height();
+            let top = natural_rect
+                .top()
+                .max(viewport.top())
+                .min(ui.min_rect().bottom() - height);
+            let rect = natural_rect.translate(egui::vec2(0., top - natural_rect.top()));
+            let layer = egui::LayerId::new(ui.layer_id().order, id.with("sticky"));
+            ui.ctx().set_sublayer(ui.layer_id(), layer);
+            let mut header_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("sticky_header")
+                    .layer_id(layer)
+                    .max_rect(rect),
+            );
+            header_ui.set_clip_rect(viewport.intersect(ui.clip_rect()));
+            let header = inspector_header(&header_ui, rect, title, &mut state, has_action, true);
+            state.store(ui.ctx());
             header
-        })
-        .inner
-    });
-    if fill_size.is_none() {
-        ui.add_space(if primary { 4. } else { 1. });
-    }
-    response
+        } else {
+            let header = inspector_header(ui, natural_rect, title, &mut state, has_action, false);
+            state.show_body_unindented(ui, body);
+            header
+        };
+        remember_section(ui.ctx(), id, key);
+        header
+    })
+}
+
+fn inspector_search<'a>(ui: &egui::Ui, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
+    use egui::AtomExt as _;
+
+    let colors = Palette::for_ui(ui);
+    egui::TextEdit::singleline(text)
+        .frame(
+            egui::Frame::NONE
+                .fill(colors.canvas)
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(10, 5)),
+        )
+        .align(egui::Align2::LEFT_CENTER)
+        .min_size(egui::vec2(0., 32.))
+        .prefix(
+            egui::Atom::paint(egui::vec2(16., 16.), move |ui, args| {
+                icons::line_icon(ui.painter(), args.rect.center(), "search", colors.muted);
+            })
+            .atom_align(egui::Align2::CENTER_CENTER),
+        )
+        .hint_text(hint.to_owned())
+        .desired_width(f32::INFINITY)
 }
 
 impl BenchUpApp {
@@ -5990,11 +5839,9 @@ impl BenchUpApp {
             crate::empty_state::EmptyState::new(tr!("sidebar.no_components_yet"),
                 tr!("sidebar.select_geometry_and_choose_create_component_from_the")).show(ui);
         } else {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.component_filter)
-                    .hint_text(tr!("sidebar.search_components"))
-                    .desired_width(f32::INFINITY),
-            );
+            let hint = tr!("sidebar.search_components");
+            ui.add(inspector_search(ui, &mut self.component_filter, hint))
+                .accessible_name(hint);
             let query = self.component_filter.to_lowercase();
             let mut rows: Vec<_> = definitions
                 .into_values()

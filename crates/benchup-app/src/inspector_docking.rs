@@ -555,7 +555,6 @@ impl BenchUpApp {
             .and_then(|_| pointer)
             .filter(|p| ui.clip_rect().contains(*p))
             .and_then(|p| find_drop_target(&panes, p));
-        let single = panes.len() == 1;
         for pane in panes {
             if pane.rect.width() <= 1. || pane.rect.height() <= 1. || pane.sections.is_empty() {
                 continue;
@@ -571,13 +570,12 @@ impl BenchUpApp {
             } else {
                 format!("{}/{}", side.scroll_key(), pane.id)
             };
-            let margin = if single { 18 } else { 8 };
             let scroll = restored_scroll_area(
                 &pane_ui,
                 &key,
                 egui::ScrollArea::vertical()
                     .id_salt(("inspector_stack_scroll", pane.id))
-                    .content_margin(margin)
+                    .content_margin(INSPECTOR_MARGIN)
                     .auto_shrink([false, false]),
             )
             .show_viewport(&mut pane_ui, |ui, viewport| {
@@ -611,7 +609,7 @@ impl BenchUpApp {
                     }
                 }
                 let fill_height = (pane.sections.len() == 1 && sections.len() == 1)
-                    .then_some((viewport.height() - 2. * margin as f32).max(0.));
+                    .then_some((viewport.height() - 2. * f32::from(INSPECTOR_MARGIN)).max(0.));
                 self.inspector_stack(
                     ui,
                     &sections,
@@ -734,7 +732,7 @@ impl BenchUpApp {
                     );
                 }
             } else {
-                let (header, rect, height) =
+                let (header, height) =
                     self.inspector_section_panel(ui, section, pos, width, fill_height, false);
                 layout.heights[index] = height + spacing;
                 if layout.drag.is_none() && header.drag_started_by(egui::PointerButton::Primary) {
@@ -748,8 +746,7 @@ impl BenchUpApp {
                     layout.drag = Some(InspectorDrag {
                         section,
                         // Anchor to the visible header even when its section has scrolled.
-                        grab_offset: press - header.rect.min
-                            + Vec2::splat(header.rect.left() - rect.left()),
+                        grab_offset: press - header.rect.min,
                         width,
                         fill_height,
                         insertion: None,
@@ -772,7 +769,7 @@ impl BenchUpApp {
         width: f32,
         fill_height: Option<f32>,
         floating: bool,
-    ) -> (egui::Response, Rect, f32) {
+    ) -> (egui::Response, f32) {
         let id = egui::Id::unique(("inspector_section", section.id()));
         let colors = Palette::for_ui(ui);
         let mut builder = egui::UiBuilder::new()
@@ -795,12 +792,13 @@ impl BenchUpApp {
             panel_ui.disable();
             panel_ui.set_opacity(opacity);
         }
+        let background = floating.then(|| panel_ui.painter().add(egui::Shape::Noop));
         let panel = inspector_section_sized(
             &mut panel_ui,
             section.title(),
             section.id(),
             true,
-            fill_height.map(|height| egui::vec2(width, height)),
+            fill_height,
             (!floating).then_some(ui.clip_rect()),
             |ui| match section {
                 InspectorSection::Outliner => self.outliner_contents(ui),
@@ -827,27 +825,19 @@ impl BenchUpApp {
             let target = Rect::from_min_size(pos, egui::vec2(width, height));
             ui.scroll_to_rect_animation(target, None, egui::style::ScrollAnimation::none());
         }
-        let mut header = panel.inner;
-        let action_rect = matches!(
-            section,
-            InspectorSection::Materials | InspectorSection::TimeCostEstimates
-        )
-        .then(|| {
-            let rect = Rect::from_center_size(
-                egui::pos2(header.rect.right() - 22., header.rect.center().y),
-                egui::vec2(32., 32.),
+        if let Some(background) = background {
+            panel_ui.painter().set(
+                background,
+                egui::Shape::rect_filled(panel.response.rect, 6, colors.surface),
             );
-            // Keep the menu separate from the disclosure and docking drag target.
-            header.interact_rect.max.x = header.interact_rect.right().min(rect.left());
-            rect
-        });
-        let header = header
-            .interact(egui::Sense::click_and_drag())
+        }
+        let header = panel.inner
             .on_hover_cursor(egui::CursorIcon::Grab)
             .on_hover_text(tr!(
                 "inspector_docking.drop_within_15px_inside_an_area_s_edge"
             ));
-        if let Some(rect) = action_rect {
+        if matches!(section, InspectorSection::Materials | InspectorSection::TimeCostEstimates) {
+            let rect = inspector_header_action_rect(header.rect);
             // Use the header's layer so the button follows sticky and floating headers.
             let mut action_ui = panel_ui.new_child(
                 egui::UiBuilder::new()
@@ -857,14 +847,15 @@ impl BenchUpApp {
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             action_ui.set_clip_rect(panel_ui.clip_rect().intersect(header.rect));
-            // Inset only the painted frame; retain the 32px click target.
-            let widgets = &mut action_ui.visuals_mut().widgets;
-            widgets.inactive.expansion = -4.;
-            widgets.hovered.expansion = -4.;
-            widgets.active.expansion = -4.;
-            widgets.open.expansion = -4.;
             let menu_button = action_ui
-                .add(egui::Button::new(icons::ellipsis_atom(colors.muted)).min_size(rect.size()))
+                .put(
+                    rect,
+                    egui::Button::new(icons::ellipsis_atom(colors.muted))
+                        .min_size(rect.size())
+                        .stroke(Stroke::NONE)
+                        // The menu owns pointer gestures within its target.
+                        .sense(Sense::click_and_drag()),
+                )
                 .on_hover_text(tr!("inspector_docking.section_actions"));
             menu_button.widget_info(|| {
                 egui::WidgetInfo::labeled(
@@ -899,7 +890,7 @@ impl BenchUpApp {
                     }
                 });
         }
-        (header, panel.response.rect, panel_ui.min_rect().height())
+        (header, panel_ui.min_rect().height())
     }
 }
 

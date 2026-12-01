@@ -4399,6 +4399,7 @@ impl BenchUpApp {
             let mut open = self.inspector;
             egui::Window::new(tr!("app.inspector"))
                 .id(egui::Id::unique("Inspector"))
+                .frame(egui::Frame::window(ui.style()).fill(Palette::for_ui(ui).surface))
                 .open(&mut open)
                 .interactable(self.inspector)
                 .default_width(560.)
@@ -4466,7 +4467,8 @@ impl BenchUpApp {
         let panel = panel
             .exact_size(width)
             .resizable(false)
-            .frame(egui::Frame::new().fill(colors.paper))
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(colors.surface))
             .show_collapsible(ui, &mut open, |ui| {
                 ui.spacing_mut().scroll.bar_outer_margin = 0.;
                 self.sidebar_contents(ui, side);
@@ -5684,7 +5686,7 @@ impl BenchUpApp {
             _ => Vec2::ZERO,
         } * (size * 0.36);
         // Keep tool icons clear of the action point, even for exact snaps.
-        let measurement_tool = Tool::MEASUREMENT_MENU.contains(&tool);
+        let measurement_tool = tool.is_measuring() || tool == Tool::Image;
         let offset = if measurement_tool
             || matches!(tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::PushPull | Tool::Offset)
         {
