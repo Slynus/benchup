@@ -4310,6 +4310,35 @@ mod preference_tests {
     }
 
     #[test]
+    fn tool_tooltip_preference_defaults_on_and_survives_reload_and_project_switch() {
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        storage.set_string(PREFERENCE_KEY, "(display:Some((axes:false)))".into());
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert!(!app.doc.display.axes);
+        assert!(app.doc.display.tool_tooltips);
+
+        for enabled in [false, true] {
+            storage.flushed = false;
+            app.doc.display.tool_tooltips = enabled;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.dirty_since.is_none());
+
+            let restored_ctx = egui::Context::default();
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+            assert_eq!(restored.doc.display.tool_tooltips, enabled);
+            let mut other = Document::default();
+            other.display.tool_tooltips = !enabled;
+            restored.replace_project(other, None, &restored_ctx);
+            assert_eq!(restored.doc.display.tool_tooltips, enabled);
+        }
+    }
+
+    #[test]
     fn sidebar_preferences_save_immediately_and_restore_without_a_model_edit() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -6129,6 +6158,12 @@ impl BenchUpApp {
         ui.separator();
         self.sections_menu(ui);
         self.reference_volume_menu(ui);
+        ui.separator();
+        Self::menu_checkbox(
+            ui,
+            &mut self.doc.display.tool_tooltips,
+            tr!("app.show_tool_tooltips"),
+        );
     }
 
     fn display_contents(&mut self, ui: &mut egui::Ui) {
@@ -6213,6 +6248,7 @@ impl BenchUpApp {
         {
             *d = DisplaySettings {
                 units: d.units,
+                tool_tooltips: d.tool_tooltips,
                 ..DisplaySettings::default()
             };
         }

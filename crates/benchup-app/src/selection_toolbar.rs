@@ -50,7 +50,8 @@ struct DimensionDraft {
 }
 
 pub(super) fn cancel_dimension_input(ctx: &egui::Context) -> bool {
-    let draft = ctx.data(|data| data.get_temp::<DimensionDraft>(egui::Id::new(DIMENSION_DRAFT)));
+    let draft_id = egui::Id::unique(DIMENSION_DRAFT);
+    let draft = ctx.data(|data| data.get_temp::<DimensionDraft>(draft_id));
     let Some(draft) = draft.filter(|draft| ctx.memory(|memory| memory.has_focus(draft.id))) else {
         return false;
     };
@@ -58,7 +59,7 @@ pub(super) fn cancel_dimension_input(ctx: &egui::Context) -> bool {
         return false;
     }
     ctx.memory_mut(|memory| memory.surrender_focus(draft.id));
-    ctx.data_mut(|data| data.remove::<DimensionDraft>(egui::Id::new(DIMENSION_DRAFT)));
+    ctx.data_mut(|data| data.remove::<DimensionDraft>(draft_id));
     true
 }
 
@@ -174,7 +175,7 @@ impl Summary {
             hidden: selected.iter().any(|id| model.hidden.contains(id)),
             protected: model.selection_protected(selected),
             locked: model.selection_locked(selected),
-            input_id: egui::Id::new((
+            input_id: egui::Id::unique((
                 "selection-toolbar-input",
                 revision,
                 model.edit_context,
@@ -303,7 +304,7 @@ impl BenchUpApp {
         let dark = ui.visuals().dark_mode;
         let swatches = self.selection_toolbar.colors;
 
-        egui::Area::new(egui::Id::new("viewport-selection-toolbar"))
+        egui::Area::new(egui::Id::unique("viewport-selection-toolbar"))
             .order(egui::Order::Foreground)
             .fixed_pos(position)
             .default_size(egui::vec2(width, HEIGHT))
@@ -518,7 +519,7 @@ fn dimension_input(
     editable: bool,
     colors: Palette,
 ) -> Option<String> {
-    let draft_id = egui::Id::new(DIMENSION_DRAFT);
+    let draft_id = egui::Id::unique(DIMENSION_DRAFT);
     let event_filter = egui::EventFilter {
         horizontal_arrows: true,
         vertical_arrows: true,

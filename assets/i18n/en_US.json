@@ -384,6 +384,7 @@
   "app.toggle_x_axis_lock_select_up_to_two": "Toggle X axis lock (→). Select up to two axes to lock their plane; ↓ clears all locks. Shapes and Rotate use a single lock as their plane normal.",
   "app.toggle_y_axis_lock_select_up_to_two": "Toggle Y axis lock (←). Select up to two axes to lock their plane; ↓ clears all locks. Shapes and Rotate use a single lock as their plane normal.",
   "app.toggle_z_axis_lock_select_up_to_two": "Toggle Z axis lock (↑). Select up to two axes to lock their plane; ↓ clears all locks. Shapes and Rotate use a single lock as their plane normal.",
+  "app.show_tool_tooltips": "Show Tooltips for Tools",
   "app.tool_with_shortcut": "{tool} ({shortcut})",
   "app.tools": "Tools",
   "app.total_edge_length": "Total edge length",

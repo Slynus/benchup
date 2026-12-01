@@ -231,6 +231,7 @@ impl BenchUpApp {
         doc.display.grain_direction = self.doc.display.grain_direction;
         doc.display.router_preview = self.doc.display.router_preview;
         doc.display.environment_horizon = self.doc.display.environment_horizon;
+        doc.display.tool_tooltips = self.doc.display.tool_tooltips;
         // Snapping targets are app preferences, including when an older project
         // carries the former geometry master switch in its document.
         doc.snap_to_geometry =

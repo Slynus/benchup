@@ -384,6 +384,7 @@
   "app.toggle_x_axis_lock_select_up_to_two": "Verrouiller/déverrouiller l'axe X (→). Sélectionnez jusqu'à deux axes pour verrouiller leur plan ; ↓ retire tous les verrous. Les formes et Rotation utilisent un verrou unique comme normale de leur plan.",
   "app.toggle_y_axis_lock_select_up_to_two": "Verrouiller/déverrouiller l'axe Y (←). Sélectionnez jusqu'à deux axes pour verrouiller leur plan ; ↓ retire tous les verrous. Les formes et Rotation utilisent un verrou unique comme normale de leur plan.",
   "app.toggle_z_axis_lock_select_up_to_two": "Verrouiller/déverrouiller l'axe Z (↑). Sélectionnez jusqu'à deux axes pour verrouiller leur plan ; ↓ retire tous les verrous. Les formes et Rotation utilisent un verrou unique comme normale de leur plan.",
+  "app.show_tool_tooltips": "Afficher les infobulles des outils",
   "app.tool_with_shortcut": "{tool} ({shortcut})",
   "app.tools": "Outils",
   "app.total_edge_length": "Longueur totale des arêtes",

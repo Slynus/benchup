@@ -280,7 +280,7 @@ impl BenchUpApp {
             self.context_menu(&response);
         }
 
-        if let Some(rail) = rail {
+        if self.doc.display.tool_tooltips && let Some(rail) = rail {
             self.show_tool_hint(ui, rect, rail);
         }
 

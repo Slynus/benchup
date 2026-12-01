@@ -3865,6 +3865,9 @@ impl BenchUpApp {
         );
     }
     fn tool_tooltip(&self, response: egui::Response, tool: Tool) -> egui::Response {
+        if !self.doc.display.tool_tooltips {
+            return response;
+        }
         response.on_hover_ui(|ui| {
             let shortcut = shortcut_input::key_label(self.general_settings.tool_shortcut(tool));
             let title = if shortcut.is_empty() {
@@ -3903,18 +3906,22 @@ impl BenchUpApp {
             ),
             tool,
         );
-        ui.painter().text(
-            egui::pos2(rect.left() + 38., rect.center().y),
-            Align2::LEFT_CENTER,
+        let shortcut = self.general_settings.tool_shortcut(tool);
+        let label = ui.painter().layout_job(tool_rail::tool_label_layout(
             tool.label(),
+            shortcut,
             FontId::proportional(13.),
             color,
+        ));
+        let label_rect = Align2::LEFT_CENTER.anchor_size(
+            egui::pos2(rect.left() + 38., rect.center().y),
+            label.size(),
         );
-        let shortcut = shortcut_input::key_label(self.general_settings.tool_shortcut(tool));
+        ui.painter().galley(label_rect.min, label, color);
         ui.painter().text(
             egui::pos2(rect.right() - 8., rect.center().y),
             Align2::RIGHT_CENTER,
-            shortcut,
+            shortcut_input::key_label(shortcut),
             FontId::proportional(11.),
             colors.muted,
         );

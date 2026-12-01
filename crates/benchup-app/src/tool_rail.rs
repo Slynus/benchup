@@ -418,19 +418,19 @@ impl BenchUpApp {
             Color32::from_rgb(96, 105, 114)
         };
         let icon = egui::pos2(rect.center().x, rect.top() + 17.);
-        icons::toolbar_tool(
+        icons::ui_tool(
             ui.painter(),
             Rect::from_center_size(icon, Vec2::splat(21.)),
             tool,
-            color,
         );
-        let mut job = egui::text::LayoutJob::simple(
-            label.to_owned(),
+        let mut job = tool_label_layout(
+            label,
+            self.general_settings.tool_shortcut(tool),
             FontId::proportional(11.),
             color,
-            BUTTON_SIZE.x - 6.,
         );
         job.halign = egui::Align::Center;
+        job.wrap.max_width = BUTTON_SIZE.x - 6.;
         job.wrap.max_rows = 2;
         let galley = ui.painter().layout_job(job);
         ui.painter().galley(
@@ -561,6 +561,34 @@ impl BenchUpApp {
             from,
             insertion.min(self.tool_rail_order.len()),
         );
+    }
+}
+
+pub(super) fn tool_label_layout(
+    label: &str,
+    shortcut: &str,
+    font: FontId,
+    color: Color32,
+) -> egui::text::LayoutJob {
+    let format = egui::TextFormat::simple(font, color);
+    if let [key] = shortcut.as_bytes()
+        && let Some(start) = label.find(|ch: char| ch.eq_ignore_ascii_case(&char::from(*key)))
+    {
+        let end = start + 1;
+        let mut job = egui::text::LayoutJob::default();
+        job.append(&label[..start], 0., format.clone());
+        job.append(
+            &label[start..end],
+            0.,
+            egui::TextFormat {
+                underline: Stroke::new(1., color),
+                ..format.clone()
+            },
+        );
+        job.append(&label[end..], 0., format);
+        job
+    } else {
+        egui::text::LayoutJob::simple_format(label.to_owned(), format)
     }
 }
 

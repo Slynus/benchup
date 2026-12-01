@@ -10,7 +10,7 @@ pub(super) enum MenuPress {
 
 impl MenuPress {
     fn id() -> Id {
-        Id::new("app_bar_menu_press_in_popup")
+        Id::unique("app_bar_menu_press_in_popup")
     }
 
     fn in_popup(ctx: &egui::Context) -> Option<Self> {

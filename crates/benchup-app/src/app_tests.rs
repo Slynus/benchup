@@ -416,6 +416,7 @@ fn grain_tool_previews_and_edits_multiple_selected_parts_in_one_step() {
 fn view_menu_stays_open_while_toggling_display_preferences() {
     let mut h = Harness::new();
     assert!(h.app.doc.display.grain_direction);
+    assert!(h.app.doc.display.tool_tooltips);
     let edge_lengths = h.app.doc.display.face_side_lengths;
     let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Show Grain Direction"));
@@ -423,6 +424,12 @@ fn view_menu_stays_open_while_toggling_display_preferences() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(menu_text_position(&output, tr!("sidebar.selected_edge_lengths")));
     assert_ne!(h.app.doc.display.face_side_lengths, edge_lengths);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.click(menu_text_position(&output, tr!("app.show_tool_tooltips")));
+    assert!(!h.app.doc.display.tool_tooltips);
+    assert!(!output.shapes.iter().any(|shape| matches!(
+        &shape.shape, egui::Shape::Text(text) if text.galley.job.text == Tool::Select.instructions()
+    )));
     assert!(egui::Popup::is_any_open(&h.ctx));
     assert!(!h.app.project.modified);
     assert!(h.app.doc.history.is_empty());
