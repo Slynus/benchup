@@ -175,7 +175,11 @@ impl BenchUpApp {
 
     pub(super) fn show_tool_hint(&self, ui: &egui::Ui, viewport: Rect, rail: Rect) {
         let message = self.tool_hint(ui.ctx());
-        let width = (viewport.width() - EDGE_GAP * 2. - 24.).min(760.);
+        // Keep the hint clear of the compass, which moves above the toolbar in narrow viewports.
+        let compass_column = 26. + COMPASS_RADIUS * 2. + 8.;
+        let width = (viewport.width() - compass_column * 2. - 24.)
+            .min(760.)
+            .max(160.);
         let mut job = egui::text::LayoutJob::simple(
             message.into_owned(),
             FontId::proportional(12.),
@@ -191,6 +195,7 @@ impl BenchUpApp {
         }
         egui::Area::new(egui::Id::unique("floating_tool_hint"))
             .order(egui::Order::Foreground)
+            .interactable(false)
             .fixed_pos(corner)
             .default_size(size)
             .constrain_to(viewport)
