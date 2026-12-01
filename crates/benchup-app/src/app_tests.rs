@@ -533,6 +533,7 @@ impl Harness {
         let order = [Outliner, EntityInfo, Units, Components, Tags, Display, View,
             TimeCostEstimates, Materials, History];
         harness.app.inspector_order = order;
+        harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
         for key in ["outliner", "entity_info", "units", "components", "tags",
             "display", "view", "time_cost_estimates", "materials", "history"] {
             sidebar::set_section_open(&harness.ctx, key, true);
@@ -6306,6 +6307,38 @@ fn sidebar_header_drag_cancels_on_escape_or_release_outside_the_inspector() {
     >(&h.ctx));
     h.pointer(outside, egui::PointerButton::Primary, false, false);
     assert_eq!(h.app.inspector_order, order);
+}
+
+#[test]
+fn inspector_toggle_slides_both_sidebars_and_restores_their_widths() {
+    let mut h = Harness::new();
+    h.app.inspector_layout = Default::default();
+    h.ctx
+        .style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.2);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let open = h.app.viewport;
+    let widths = (h.app.left_inspector_width, h.app.inspector_width);
+
+    h.key(Key::Tab);
+    assert!(!h.app.inspector);
+    let closing = h.app.viewport;
+    for _ in 0..25 {
+        h.frame(vec![], egui::Modifiers::NONE);
+    }
+    let closed = h.app.viewport;
+    assert!(closed.left() < closing.left() && closing.left() < open.left());
+    assert!(open.right() < closing.right() && closing.right() < closed.right());
+
+    h.key(Key::Tab);
+    assert!(h.app.inspector);
+    let opening = h.app.viewport;
+    assert!(closed.left() < opening.left() && opening.left() < open.left());
+    assert!(open.right() < opening.right() && opening.right() < closed.right());
+    for _ in 0..25 {
+        h.frame(vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(h.app.viewport, open);
+    assert_eq!((h.app.left_inspector_width, h.app.inspector_width), widths);
 }
 
 #[test]

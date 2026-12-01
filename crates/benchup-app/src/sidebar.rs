@@ -15,7 +15,7 @@ pub(super) use outliner::OutlinerCache;
 
 #[path = "inspector_docking.rs"]
 mod docking;
-pub(super) use docking::InspectorLayout;
+pub(super) use docking::{InspectorLayout, InspectorSide};
 
 const ORDER_PREFERENCE_KEY: &str = "benchup.inspector-order.v1";
 
@@ -62,6 +62,8 @@ pub(super) struct InspectorPreferences {
     visible: bool,
     width: f32,
     docking: Option<docking::DockLayout>,
+    left_width: f32,
+    left_docking: Option<docking::DockLayout>,
     component_filter: String,
     outliner_filter: String,
     shortcut_filter: String,
@@ -109,6 +111,8 @@ impl Default for InspectorPreferences {
             visible: true,
             width: 300.,
             docking: None,
+            left_width: 300.,
+            left_docking: None,
             component_filter: String::new(),
             outliner_filter: String::new(),
             shortcut_filter: String::new(),
@@ -970,8 +974,11 @@ impl BenchUpApp {
             .and_then(|storage| crate::identity::preference_value::<InspectorPreferences>(storage, PREFERENCE_KEY));
         let first_launch = saved_preferences.is_none();
         let mut preferences = saved_preferences.unwrap_or_default();
-        self.inspector_layout =
-            InspectorLayout::restore(preferences.docking.as_ref(), &self.inspector_order);
+        self.inspector_layout = InspectorLayout::restore(
+            preferences.docking.as_ref(),
+            preferences.left_docking.as_ref(),
+            &self.inspector_order,
+        );
         self.inspector_order = self.inspector_layout.order();
         for position in preferences.scroll_positions.values_mut() {
             *position = valid_scroll_position(*position);
@@ -1041,11 +1048,15 @@ impl BenchUpApp {
         self.stock_material_filter = preferences.stock_material_filter.clone();
         self.wood_type_filters = preferences.wood_type_filters.clone();
         self.inspector = preferences.visible;
-        self.inspector_width = if preferences.width.is_finite() {
-            preferences.width.clamp(260., 2000.)
-        } else {
-            300.
+        let restore_width = |width: f32| {
+            if width.is_finite() {
+                width.clamp(MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH)
+            } else {
+                300.
+            }
         };
+        self.inspector_width = restore_width(preferences.width);
+        self.left_inspector_width = restore_width(preferences.left_width);
         self.component_filter = preferences.component_filter.clone();
         self.outliner_filter = preferences.outliner_filter.clone();
         self.shortcut_filter = preferences.shortcut_filter.clone();
@@ -1115,6 +1126,18 @@ impl BenchUpApp {
     }
 
     fn current_inspector_preferences(&self, ctx: &egui::Context) -> InspectorPreferences {
+        // Capture the default docks even before the inspector first renders.
+        let initial_layout;
+        let layout = if self.inspector_layout.left_dock.is_some() {
+            &self.inspector_layout
+        } else {
+            initial_layout = InspectorLayout::restore(
+                self.inspector_layout.dock.as_ref(),
+                None,
+                &self.inspector_order,
+            );
+            &initial_layout
+        };
         InspectorPreferences {
             joinery: self.joinery.clone(),
             router: self.router,
@@ -1126,12 +1149,9 @@ impl BenchUpApp {
             general: self.general_settings.clone(),
             visible: self.inspector,
             width: self.inspector_width,
-            // Capture the effective layout even before the inspector first renders.
-            docking: InspectorLayout::restore(
-                self.inspector_layout.dock.as_ref(),
-                &self.inspector_order,
-            )
-            .dock,
+            docking: layout.dock.clone(),
+            left_width: self.left_inspector_width,
+            left_docking: layout.left_dock.clone(),
             component_filter: self.component_filter.clone(),
             outliner_filter: self.outliner_filter.clone(),
             shortcut_filter: self.shortcut_filter.clone(),
@@ -1645,9 +1665,10 @@ mod preference_tests {
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
-        assert_eq!(&app.inspector_order[..previous.len()], previous.as_slice());
-        assert_eq!(app.inspector_order[previous.len()], InspectorSection::History);
-        assert_eq!(app.inspector_order.last(), Some(&InspectorSection::History));
+        let mut expected = previous;
+        expected.retain(|s| *s != InspectorSection::Outliner);
+        expected.extend([InspectorSection::History, InspectorSection::Outliner]);
+        assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
         let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
             assert_eq!(restored_header_open(ui, "history", true), Some(true));
         });
@@ -4326,6 +4347,7 @@ mod preference_tests {
             set_section_open(&ctx, key, open);
         }
         app.inspector_order.rotate_right(1);
+        app.inspector_layout = InspectorLayout::right_only(&app.inspector_order);
         let mut storage = SavedPreferences::default();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
@@ -4889,11 +4911,14 @@ mod preference_tests {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
-        assert_eq!(&app.inspector_order[..previous.len()], previous.as_slice());
-        assert_eq!(
-            app.inspector_order.get(previous.len()),
-            Some(&InspectorSection::Materials)
-        );
+        let mut expected = previous;
+        expected.retain(|s| *s != InspectorSection::Outliner);
+        expected.extend([
+            InspectorSection::Materials,
+            InspectorSection::History,
+            InspectorSection::Outliner,
+        ]);
+        assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
 
         // Older preferences have no disclosure entry, so Materials starts collapsed.
         let id = egui::Id::unique("materials_default");

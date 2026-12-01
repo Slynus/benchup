@@ -167,6 +167,9 @@ enum PaintTarget {
     Group,
 }
 
+const MIN_INSPECTOR_WIDTH: f32 = 260.;
+const MAX_INSPECTOR_WIDTH: f32 = 2000.;
+const EMPTY_INSPECTOR_WIDTH: f32 = 24.;
 const COMPASS_SCALE: f32 = 1.3;
 const COMPASS_RADIUS: f32 = 32. * COMPASS_SCALE;
 const COMPASS_TIP_RADIUS: f32 = 7. * COMPASS_SCALE;
@@ -458,6 +461,7 @@ pub struct BenchUpApp {
     view_transition: Option<viewports::ViewTransition>,
     inspector: bool,
     inspector_width: f32,
+    left_inspector_width: f32,
     inspector_preferences: sidebar::InspectorPreferences,
     time_estimates: time_estimates::Settings,
     joinery_rates: time_estimates::JoineryRates,
@@ -663,6 +667,7 @@ impl BenchUpApp {
             view_transition: None,
             inspector: true,
             inspector_width: 300.,
+            left_inspector_width: 300.,
             inspector_preferences: sidebar::InspectorPreferences::default(),
             time_estimates: Default::default(),
             joinery_rates: Default::default(),
@@ -4019,69 +4024,163 @@ impl BenchUpApp {
     }
 
     fn inspector_panel(&mut self, ui: &mut egui::Ui) {
+        use sidebar::InspectorSide;
+
         self.connection_sidebar_selection(ui.ctx());
         self.reveal_router_properties(ui.ctx());
-        let fasteners_open = fasteners::AVAILABLE && self.fasteners.open;
-        let colors = Palette::for_ui(ui);
+        self.begin_inspector_layout(ui);
         if !self.inspector {
-            return;
+            self.cancel_inspector_drag(ui.ctx());
         }
-        if ui.available_width() >= 900. || fasteners_open || self.joinery.open {
-            let maximum_width = (ui.available_width() * 0.5).max(260.);
-            let panel = egui::Panel::right("inspector")
-                .exact_size(self.inspector_width.clamp(260., maximum_width))
-                .resizable(false)
-                .frame(egui::Frame::new().fill(colors.paper))
-                .show(ui, |ui| {
-                    ui.spacing_mut().scroll.bar_outer_margin = 0.;
-                    if fasteners_open {
-                        self.automatic_fasteners_sidebar(ui);
-                    } else if self.joinery.open {
-                        self.wood_joinery_sidebar(ui);
-                    } else {
-                        self.inspector_contents(ui);
-                    }
-                });
-            self.inspector_width = panel.response.rect.width();
-            let edge = panel.response.rect;
-            let grab = ui.style().interaction.resize_grab_radius_side;
-            let handle = Rect::from_min_max(
-                egui::pos2(edge.left() - grab, edge.top()),
-                egui::pos2(edge.left() + grab, edge.bottom()),
+        let show_fasteners = fasteners::AVAILABLE && self.fasteners.open;
+        let show_connections = show_fasteners || self.joinery.open;
+        let width = ui.available_width();
+        if width >= 900. || (show_connections && width >= 3. * MIN_INSPECTOR_WIDTH) {
+            let right_empty =
+                !show_connections && self.inspector_layout.is_empty(InspectorSide::Right);
+            let right_min = if right_empty {
+                EMPTY_INSPECTOR_WIDTH
+            } else {
+                MIN_INSPECTOR_WIDTH
+            };
+            let left_empty = self.inspector_layout.is_empty(InspectorSide::Left);
+            let left_min = if left_empty {
+                EMPTY_INSPECTOR_WIDTH
+            } else {
+                MIN_INSPECTOR_WIDTH
+            };
+            let width_budget = (width - 300.).max(left_min + right_min);
+            let left_width = self.docked_inspector_panel(
+                ui,
+                InspectorSide::Left,
+                width_budget - right_min,
+                left_empty,
             );
-            let resize = ui.interact(
-                handle,
-                ui.scope_id().with("inspector_resize"),
-                Sense::click_and_drag(),
+            self.docked_inspector_panel(
+                ui,
+                InspectorSide::Right,
+                width_budget - left_width,
+                right_empty,
             );
-            if resize.hovered() || resize.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            }
-            if resize.dragged() {
-                self.inspector_width = (self.inspector_width
-                    - ui.input(|input| input.pointer.delta().x)).clamp(260., maximum_width);
-                ui.ctx().request_repaint();
-            }
         } else {
-            let mut open = true;
+            let mut open = self.inspector;
             egui::Window::new(tr!("app.inspector"))
                 .id(egui::Id::unique("Inspector"))
                 .open(&mut open)
-                .default_width(280.)
+                .interactable(self.inspector)
+                .default_width(560.)
+                .min_width((width - 24.).clamp(0., 2. * MIN_INSPECTOR_WIDTH + 8.))
                 .default_height(560.)
                 .default_pos(egui::pos2(90., 120.))
                 .show(ui.ctx(), |ui| {
-                    if fasteners_open {
-                        self.automatic_fasteners_sidebar(ui);
-                    } else if self.joinery.open {
-                        self.wood_joinery_sidebar(ui);
+                    let rect = ui.available_rect_before_wrap();
+                    let gap = 8.;
+                    let available = (rect.width() - gap).max(0.);
+                    let empty_width = EMPTY_INSPECTOR_WIDTH.min(available / 2.);
+                    let left_width = if self.inspector_layout.is_empty(InspectorSide::Left) {
+                        empty_width
+                    } else if self.inspector_layout.is_empty(InspectorSide::Right) {
+                        available - empty_width
                     } else {
-                        self.inspector_contents(ui);
+                        available / 2.
+                    };
+                    let mut left = rect;
+                    left.set_width(left_width);
+                    let mut right = rect;
+                    right.min.x = left.right() + gap;
+                    for (side, rect) in [(InspectorSide::Left, left), (InspectorSide::Right, right)]
+                    {
+                        let mut child =
+                            ui.new_child(egui::UiBuilder::new().id_salt(side).max_rect(rect));
+                        child.set_clip_rect(rect.intersect(ui.clip_rect()));
+                        self.sidebar_contents(&mut child, side);
                     }
+                    ui.allocate_rect(rect, Sense::hover());
                 });
-            if !open {
+            if self.inspector && !open {
                 self.inspector = false;
+                self.cancel_inspector_drag(ui.ctx());
+                ui.ctx().request_repaint();
             }
+        }
+        self.finish_inspector_layout(ui);
+    }
+
+    fn docked_inspector_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        side: sidebar::InspectorSide,
+        maximum_width: f32,
+        empty: bool,
+    ) -> f32 {
+        use sidebar::InspectorSide;
+
+        let (panel, preferred_width) = match side {
+            InspectorSide::Left => (
+                egui::Panel::left("inspector_left"),
+                self.left_inspector_width,
+            ),
+            InspectorSide::Right => (egui::Panel::right("inspector"), self.inspector_width),
+        };
+        let maximum_width = maximum_width.clamp(MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH);
+        let width = if empty {
+            EMPTY_INSPECTOR_WIDTH
+        } else {
+            preferred_width.clamp(MIN_INSPECTOR_WIDTH, maximum_width)
+        };
+        let colors = Palette::for_ui(ui);
+        let mut open = self.inspector;
+        let panel = panel
+            .exact_size(width)
+            .resizable(false)
+            .frame(egui::Frame::new().fill(colors.paper))
+            .show_collapsible(ui, &mut open, |ui| {
+                ui.spacing_mut().scroll.bar_outer_margin = 0.;
+                self.sidebar_contents(ui, side);
+            });
+        let Some(panel) = panel.filter(|_| self.inspector && !empty) else {
+            // Keep the width budget stable while the visible portion changes.
+            return width;
+        };
+        let rect = panel.response.rect;
+        let (edge, direction, preferred_width) = match side {
+            InspectorSide::Left => (rect.right(), 1., &mut self.left_inspector_width),
+            InspectorSide::Right => (rect.left(), -1., &mut self.inspector_width),
+        };
+        let grab = ui.style().interaction.resize_grab_radius_side;
+        let handle = Rect::from_min_max(
+            egui::pos2(edge - grab, rect.top()),
+            egui::pos2(edge + grab, rect.bottom()),
+        );
+        let resize = ui.interact(
+            handle,
+            ui.scope_id().with(("inspector_resize", side)),
+            Sense::click_and_drag(),
+        );
+        if resize.hovered() || resize.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if resize.dragged() {
+            *preferred_width = (rect.width()
+                + direction * ui.input(|input| input.pointer.delta().x))
+            .clamp(MIN_INSPECTOR_WIDTH, maximum_width);
+            ui.ctx().request_repaint();
+        }
+        width
+    }
+
+    fn sidebar_contents(&mut self, ui: &mut egui::Ui, side: sidebar::InspectorSide) {
+        if !self.inspector {
+            let opacity = ui.opacity();
+            ui.disable();
+            ui.set_opacity(opacity);
+        }
+        if side == sidebar::InspectorSide::Right && fasteners::AVAILABLE && self.fasteners.open {
+            self.automatic_fasteners_sidebar(ui);
+        } else if side == sidebar::InspectorSide::Right && self.joinery.open {
+            self.wood_joinery_sidebar(ui);
+        } else {
+            self.inspector_contents(ui, side);
         }
     }
 
@@ -6821,6 +6920,7 @@ impl BenchUpApp {
                                         colors.muted,
                                     ) {
                                         self.inspector = !self.inspector;
+                                        ctx.request_repaint();
                                     }
                                     ui.separator();
                                     if Self::icon_button(
