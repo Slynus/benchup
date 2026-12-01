@@ -95,6 +95,7 @@ pub(super) struct InspectorPreferences {
     scroll_positions: std::collections::BTreeMap<String, [f32; 2]>,
     modal_sizes: std::collections::BTreeMap<String, [f32; 2]>,
     agent_setup_tab: agent_link::SetupTab,
+    main_section: MainSection,
 }
 
 impl Default for InspectorPreferences {
@@ -144,6 +145,7 @@ impl Default for InspectorPreferences {
             scroll_positions: Default::default(),
             modal_sizes: Default::default(),
             agent_setup_tab: Default::default(),
+            main_section: MainSection::default(),
         }
     }
 }
@@ -179,6 +181,35 @@ mod guide_preference_tests {
         fn set_string(&mut self, key: &str, value: String) { self.values.insert(key.into(), value); }
         fn remove_string(&mut self, key: &str) { self.values.remove(key); }
         fn flush(&mut self) { self.flushed = true; }
+    }
+
+    #[test]
+    fn main_section_defaults_and_persists_without_model_edits() {
+        #[derive(serde::Deserialize)]
+        struct SavedSelection {
+            main_section: MainSection,
+        }
+
+        let legacy: InspectorPreferences = serde_json::from_str(r#"{"preparation_menu_open":true}"#).unwrap();
+        assert_eq!(legacy.main_section, MainSection::Design);
+
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        assert_eq!(app.main_section, MainSection::Design);
+        for section in [MainSection::CutList, MainSection::Design] {
+            app.main_section = section;
+            storage.flushed = false;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.dirty_since.is_none());
+            let saved: SavedSelection = eframe::get_value(&storage, PREFERENCE_KEY).unwrap();
+            assert_eq!(saved.main_section, section);
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.main_section, section);
+        }
     }
 
     #[test]
@@ -988,6 +1019,11 @@ impl BenchUpApp {
         self.account.menu_open = preferences.account_menu_open;
         self.general_settings = preferences.general.clone();
         self.agent_link.setup_tab = preferences.agent_setup_tab;
+        self.main_section = if preferences.main_section.enabled() {
+            preferences.main_section
+        } else {
+            MainSection::default()
+        };
         if first_launch {
             self.general_settings.language = detect_language().into();
         }
@@ -1212,6 +1248,7 @@ impl BenchUpApp {
                     .clone()
             }),
             agent_setup_tab: self.agent_link.setup_tab,
+            main_section: self.main_section,
         }
     }
 
@@ -2908,7 +2945,7 @@ mod preference_tests {
             );
             assert!(!restored.project.modified, "{name}");
             assert!(
-                restored.project.cut_report.is_none(),
+                restored.project.workshop_labels_selection.is_none(),
                 "restoring scope must not open a modal"
             );
             storage.flushed = false;

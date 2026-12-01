@@ -869,6 +869,36 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
     let s = Stroke::new(1.5, color);
     let at = |x: f32, y: f32| c + egui::vec2(x, y);
     match kind {
+        "cut_list" => {
+            p.rect_stroke(Rect::from_min_max(at(-7., -5.5), at(7., 5.5)), 1, s, egui::StrokeKind::Inside);
+            p.line_segment([at(-6.5, -2.5), at(6.5, -2.5)], Stroke::new(1., color));
+            p.line_segment([at(-2.5, -2.5), at(-2.5, 5.)], Stroke::new(1., color));
+        }
+        "receipt" => {
+            let stroke = Stroke::new(1.2, color);
+            p.add(egui::Shape::closed_line(vec![
+                at(-4.5, -6.), at(4.5, -6.), at(4.5, 6.), at(2., 4.5),
+                at(0., 6.), at(-2., 4.5), at(-4.5, 6.),
+            ], stroke));
+            for y in [-3., 0.] {
+                p.line_segment([at(-2.5, y), at(2.5, y)], stroke);
+            }
+        }
+        "plan_list" => {
+            for (y, end) in [(-4., 5.5), (0., 5.5), (4., 1.5)] {
+                p.line_segment([at(-5.5, y), at(end, y)], s);
+            }
+        }
+        "printer" => {
+            let stroke = Stroke::new(1.2, color);
+            for (min, max) in [
+                (at(-4.5, -6.5), at(4.5, -2.5)),
+                (at(-6., -2.5), at(6., 3.5)),
+                (at(-4., 2.), at(4., 6.5)),
+            ] {
+                p.rect_stroke(Rect::from_min_max(min, max), 1, stroke, egui::StrokeKind::Inside);
+            }
+        }
         "router" => tool_vectors(
             p,
             Rect::from_center_size(c, egui::Vec2::splat(26.)),

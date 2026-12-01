@@ -798,9 +798,91 @@ fn toolbar_window_actions_remain_accessible_at_minimum_width() {
 }
 
 #[test]
+fn app_bar_separates_numbered_workspaces_from_report_buttons() {
+    for width in [1440., 800.] {
+        let mut h = Harness::new();
+        h.size.x = width;
+        h.ctx.enable_accesskit();
+        let first = h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let numbers: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.pos.y < 64. => {
+                    text.galley.text().parse::<u8>().ok()
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(numbers, [1, 2, 3], "width {width}");
+        let mut nodes = std::collections::BTreeMap::new();
+        for frame in [first, output] {
+            if let Some(update) = frame.platform_output.accesskit_update {
+                nodes.extend(update.nodes);
+            }
+        }
+        let mut previous_right = 0.;
+        for label in [
+            "Design", "Joinery", "Shaping", "Cut list", "Estimate", "Plan", "Drawings",
+        ] {
+            let (node, bounds) = nodes
+                .values()
+                .find_map(|node| {
+                    let bounds = node.bounds()?;
+                    (bounds.y1 <= 64. && node.label() == Some(label)).then_some((node, bounds))
+                })
+                .unwrap_or_else(|| panic!("Missing section {label} at width {width}"));
+            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Cut list"), "{label}");
+            assert!(bounds.x0 >= previous_right, "{label}");
+            if label == "Cut list" {
+                assert!(
+                    bounds.x0 - previous_right >= 48.,
+                    "The two groups need a visible gap"
+                );
+            }
+            previous_right = bounds.x1;
+            let center = egui::pos2(
+                ((bounds.x0 + bounds.x1) / 2.) as f32,
+                ((bounds.y0 + bounds.y1) / 2.) as f32,
+            );
+            h.click(center);
+            if label == "Cut list" {
+                assert_eq!(h.app.main_section, MainSection::CutList);
+                assert!(h.app.project.workshop_labels_selection.is_none());
+                assert_eq!(h.app.viewport, Rect::NOTHING);
+                let tool = h.app.tool;
+                h.click(egui::pos2(width / 2., 300.));
+                h.key(Key::L);
+                assert_eq!(h.app.tool, tool);
+                let content = h.frame(vec![], egui::Modifiers::NONE);
+                text_position(&content, "Woodworking cutting plan");
+                text_position(&content, tr!("projects.generate_pdf"));
+                let rotation = h.app.project.cutting_plan_layout.allow_rotation;
+                h.click(text_position(&content, tr!("projects.allow_rotating_pieces_90_degrees")));
+                assert_ne!(h.app.project.cutting_plan_layout.allow_rotation, rotation);
+                assert!(!h.app.project.blocked());
+                for (_, node) in content.platform_output.accesskit_update.unwrap().nodes {
+                    if node.label() == Some("Design") {
+                        let bounds = node.bounds().unwrap();
+                        h.click(egui::pos2(((bounds.x0 + bounds.x1) * 0.5) as f32, 32.));
+                        break;
+                    }
+                }
+                assert_eq!(h.app.main_section, MainSection::Design);
+                assert!(h.app.viewport.is_positive());
+                continue;
+            }
+            assert!(window_commands(&h.click(center)).is_empty(), "{label}");
+            assert_eq!(h.app.main_section, MainSection::Design);
+        }
+    }
+}
+
+#[test]
 fn toolbar_background_drags_and_double_click_toggles_maximize() {
     let mut h = Harness::new();
-    let pos = egui::pos2(800., 32.);
+    let pos = egui::pos2(950., 56.);
     h.pointer(pos, egui::PointerButton::Primary, true, false);
     let output = h.frame(
         vec![egui::Event::PointerMoved(pos + egui::vec2(20., 0.))],
@@ -6415,7 +6497,7 @@ fn view_sidebar_buttons_set_projection_without_resizing() {
 }
 
 #[test]
-fn tools_menu_opens_cutting_plan_scope_dialog_directly() {
+fn tools_menu_opens_cutting_plan_in_its_section() {
     let mut h = Harness::new();
     let output = h.open_main_menu();
     let edit = menu_text_position(&output, "Edit");
@@ -6425,15 +6507,15 @@ fn tools_menu_opens_cutting_plan_scope_dialog_directly() {
     h.click(tools);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, "Prepare cutting plan…"));
-    assert_eq!(h.app.project.cut_report, Some((CutReport::CuttingPlan, false)));
+    assert_eq!(h.app.main_section, MainSection::CutList);
+    assert!(!h.app.cut_report_selection());
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, "Woodworking cutting plan");
-    let output = h.click(text_position(&output, "Cancel"));
-    assert!(h.app.project.cut_report.is_none());
+    text_position(&output, tr!("projects.generate_pdf"));
+    assert!(!h.app.project.blocked());
     assert!(h.app.project.pending.is_none());
     assert!(!h.app.project.modified);
     assert!(h.app.doc.history.undo_label().is_none());
-    drop(output);
 }
 
 #[test]
@@ -6443,19 +6525,20 @@ fn workshop_labels_use_the_shared_cut_report_scope() {
     h.app.selected.insert(edge);
     let output = h.open_main_menu_section("Tools");
     h.click(text_position(&output, "Print Workshop Labels…"));
-    assert_eq!(h.app.project.cut_report, Some((CutReport::WorkshopLabels, true)));
+    assert_eq!(h.app.project.workshop_labels_selection, Some(true));
 
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, "Workshop Labels");
     let output = h.click(text_position(&output, "Whole project (visible only)"));
     h.click(text_position(&output, "Cancel"));
-    assert!(h.app.project.cut_report.is_none());
+    assert!(h.app.project.workshop_labels_selection.is_none());
     assert!(h.app.project.pending.is_none());
     assert!(!h.app.project.modified);
     assert_eq!(h.app.project.cutting_plan_selection_preference, Some(false));
 
     h.app.prepare_cut_report(CutReport::CuttingPlan);
-    assert_eq!(h.app.project.cut_report, Some((CutReport::CuttingPlan, false)));
+    assert_eq!(h.app.main_section, MainSection::CutList);
+    assert!(!h.app.cut_report_selection());
 }
 
 #[test]
