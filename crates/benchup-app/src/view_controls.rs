@@ -219,7 +219,6 @@ impl BenchUpApp {
             .gap(ui.spacing().icon_spacing)
             .right_text(egui::menu::SubMenuButton::arrow_atom(None));
         let response = egui::menu::SubMenuButton::from_button(button)
-            .config(MenuPress::submenu_config(ui))
             .ui(ui, |ui| {
                 Self::menu_style(ui.style_mut());
                 ui.set_width(208.);

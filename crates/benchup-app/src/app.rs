@@ -40,7 +40,7 @@ fn dot(ui: &mut egui::Ui, color: Color32) {
 
 #[path = "app_menu.rs"]
 mod app_menu;
-use app_menu::{AppBarMenus, MenuItemResponse, MenuPress};
+use app_menu::{MenuItemResponse, MenuPress};
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "app_updates.rs"]
 mod app_updates;
@@ -2961,17 +2961,222 @@ impl BenchUpApp {
         }
     }
 
-    fn project_heading(&self, ui: &mut egui::Ui, colors: Palette, foreground: Color32) {
+    fn main_menu(&mut self, ui: &mut egui::Ui, colors: Palette, button_size: Vec2) {
+        let ctx = ui.ctx().clone();
+        let label = tr!("app.main_menu");
+        let logo = egui::Atom::paint(Vec2::splat(28.), |ui, args| {
+            icons::logo(ui.painter(), args.rect);
+        });
+        let response = ui
+            .scope(|ui| {
+                ui.spacing_mut().button_padding = egui::vec2(5., 4.);
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = colors.surface;
+                ui.add(
+                    egui::Button::new((logo, icons::dropdown_atom(colors.ink)))
+                        .gap(6.)
+                        .min_size(button_size)
+                        .corner_radius(8)
+                        // Dragging from the menu button must not move the window.
+                        .sense(Sense::click_and_drag()),
+                )
+            })
+            .inner;
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label)
+        });
+        let response = response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(label);
+
+        app_menu::show_main_menu(&response, |ui| {
+            ui.visuals_mut().override_text_color = Some(colors.ink);
+            ui.set_min_width(144.);
+            app_menu::show_section(ui, tr!("app.file"), |ui| {
+                ui.visuals_mut().override_text_color = Some(colors.ink);
+                for (label, icon, modifiers, key, action) in [
+                    (tr!("app.new_project"), "new", egui::Modifiers::COMMAND, Key::N, 0),
+                    (tr!("common.open"), "open", egui::Modifiers::COMMAND, Key::O, 1),
+                    (tr!("common.save"), "save", egui::Modifiers::COMMAND, Key::S, 2),
+                    (tr!("app.save_as"), "save", egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S, 3),
+                ] {
+                    let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, key));
+                    if ui.add(Self::menu_item_button(ui, label, Some(icon)).shortcut_text(shortcut)).menu_activated() {
+                        match action {
+                            0 => self.request_project(projects::Action::New, &ctx),
+                            1 => self.request_project(projects::Action::Open, &ctx),
+                            2 => self.save_project(&ctx, false),
+                            _ => self.save_project(&ctx, true),
+                        }
+                        ui.close();
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if action == 1 {
+                        self.recent_projects_menu(ui, &ctx);
+                    }
+                }
+                if self.account.sharing_available() && ui.add(Self::menu_item_button(ui, self.share_menu_label(), Some("share"))).menu_activated() { self.start_sharing(&ctx); ui.close(); }
+                ui.separator();
+                Self::menu_submenu(ui, tr!("app.import"), None, |ui| {
+                    for (extension, label, help) in [
+                        ("skp", tr!("app.sketchup_skp"), tr!("app.editable_groups_holes_and_solid_colors_no_textures")),
+                        ("stl", tr!("app.stl_stl_millimetres"), tr!("app.ascii_or_binary_geometry_only_coordinates_interpreted_as")),
+                        ("obj", tr!("app.wavefront_obj_obj_metres"), tr!("app.faces_and_lines_including_negative_vertex_indices_metres")),
+                        ("dxf", tr!("app.dxf_2d_dxf"), tr!("app.text_dxf_line_straight_lwpolyline_arc_and_circle")),
+                    ] {
+                        if ui.add(Self::menu_item_button(ui, label, None)).on_hover_text(help).menu_activated() && !self.project.blocked() {
+                            self.project.import_format = extension.into();
+                            self.import_model(&ctx);
+                            ui.close();
+                        }
+                    }
+                });
+                Self::menu_submenu(ui, tr!("app.export"), None, |ui| {
+                    for (stl, label, help) in [
+                        (false, tr!("app.wavefront_obj_obj"), tr!("app.visible_edges_and_triangulated_faces_in_metres_z")),
+                        (true, tr!("app.stl_stl_millimetres"), tr!("app.binary_stl_of_visible_faces_in_millimetres_z")),
+                    ] {
+                        if ui.add(Self::menu_item_button(ui, label, None)).on_hover_text(help).menu_activated() && !self.project.blocked() {
+                            self.project.export_stl = stl;
+                            self.export_model(&ctx);
+                            ui.close();
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.add(Self::menu_item_button(ui, tr!("app.settings"), Some("settings"))).menu_activated() {
+                    self.settings_open = true;
+                    ui.close();
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    ui.separator();
+                    if ui.add(Self::menu_item_button(ui, tr!("app.quit"), None)).menu_activated() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        ui.close();
+                    }
+                }
+            });
+            app_menu::show_section(ui, tr!("app.edit"), |ui| {
+                ui.visuals_mut().override_text_color = Some(colors.ink);
+                Self::configure_entity_menu(ui);
+                for (redo, action, label, modifiers) in [
+                    (false, tr!("common.undo"), self.doc.history.undo_label().map(str::to_owned), egui::Modifiers::COMMAND),
+                    (true, tr!("common.redo"), self.doc.history.redo_label().map(str::to_owned), egui::Modifiers::COMMAND | egui::Modifiers::SHIFT),
+                ] {
+                    let enabled = label.is_some();
+                    let label = label.map(|label| tr!("app.history_menu_action", action = action, label = label)).unwrap_or_else(|| action.to_owned());
+                    let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, Key::Z));
+                    if ui.add_enabled(enabled, Self::menu_item_button(ui, label, Some(if redo { "redo" } else { "undo" })).shortcut_text(shortcut)).menu_activated() {
+                        self.undo(&ctx, redo);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                self.context_position = None;
+                self.entity_menu(ui, |_, _| {});
+                ui.separator();
+                if ui.add_enabled(!self.doc.model.guides.is_empty() && !self.project.blocked(), Self::menu_item_button(ui, tr!("app.delete_guides"), None)).menu_activated() {
+                    self.delete_construction_guides(&ctx);
+                    ui.close();
+                }
+            });
+            app_menu::show_section(ui, tr!("app.view"), |ui| {
+                ui.visuals_mut().override_text_color = Some(colors.ink);
+                self.view_menu(ui);
+            });
+            app_menu::show_section(ui, tr!("app.tools"), |ui| {
+                ui.visuals_mut().override_text_color = Some(colors.ink);
+                if ui.add_enabled(self.selected_fastener_pair(&ctx).is_some(), Self::menu_item_button(ui, tr!("app.wood_joinery"), Some("connections/wood_joinery"))).menu_activated() {
+                    self.context_action(&ctx, context_menu::ContextAction::WoodJoinery);
+                    ui.close();
+                }
+                let glue_enabled = !self.project.blocked()
+                    && self.history_preview.is_none()
+                    && self.selected.len() >= 2;
+                if ui.add_enabled(glue_enabled, Self::menu_item_button(ui, tr!("wood_glue.automatic"), Some("wood_glue")))
+                    .on_hover_text(tr!("wood_glue.automatic_hint"))
+                    .menu_activated() {
+                    self.glue_selection(&ctx);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.generate_time_cost_estimates"), Some("export_pdf")))
+                    .on_hover_text(tr!("app.export_time_and_cost_estimates_as_pdf"))
+                    .menu_activated() {
+                    self.export_time_estimates(&ctx);
+                    ui.close();
+                }
+                if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.print_workshop_labels"), Some("export_pdf")))
+                    .on_hover_text(tr!("app.create_a_printable_label_for_each_piece_in"))
+                    .menu_activated() {
+                    self.prepare_cut_report(CutReport::WorkshopLabels);
+                    ui.close();
+                }
+                if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.prepare_cutting_plan"), Some("dimension")))
+                    .on_hover_text(tr!("app.summarize_matching_parts_and_export_finished_cutting_dimensions"))
+                    .menu_activated() {
+                    self.prepare_cut_report(CutReport::CuttingPlan);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.screenshot"), Some("screenshot"))).menu_activated() {
+                    self.screenshot.open = true;
+                    ui.close();
+                }
+            });
+            app_menu::show_section(ui, tr!("app.help"), |ui| {
+                ui.visuals_mut().override_text_color = Some(colors.ink);
+                if ui.add(Self::menu_item_button(ui, tr!("app.keyboard_shortcuts"), None)).menu_activated() {
+                    self.help = true;
+                    ui.close();
+                }
+                ui.separator();
+                if ui.add(Self::menu_item_button(ui, tr!("app.report_a_bug"), None)).menu_activated() {
+                    crate::system_info::request_issue(&ctx);
+                    ui.close();
+                }
+                if ui.add(Self::menu_item_button(ui, tr!("app.github"), None)).menu_activated() {
+                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/regenova/benchup"));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.add(Self::menu_item_button(ui, tr!("app.download_desktop_app"), Some("import"))).menu_activated() {
+                    ctx.open_url(egui::OpenUrl::new_tab("https://benchup3d.github.io/benchup/"));
+                    ui.close();
+                }
+                if ui.add(Self::menu_item_button(ui, tr!("app.release_notes"), None)).menu_activated() {
+                    self.release_notes.open();
+                    ui.close();
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if ui.add(Self::menu_item_button(ui, tr!("app.check_for_updates"), Some("import"))).menu_activated() {
+                    self.updates.open = true;
+                    self.updates.check(&ctx, false);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.add(Self::menu_item_button(ui, tr!("app.system_information"), None)).menu_activated() {
+                    crate::system_info::open(&ctx);
+                    ui.close();
+                }
+                if ui.add(Self::menu_item_button(ui, tr!("app.about_benchup"), Some("info"))).menu_activated() {
+                    self.about = true;
+                    ui.close();
+                }
+            });
+        });
+    }
+
+    fn project_heading(&mut self, ui: &mut egui::Ui, colors: Palette, foreground: Color32) {
         const MAX_WIDTH: f32 = 174.;
-        const LOGO_SIZE: f32 = 35.;
+        const MENU_BUTTON_SIZE: Vec2 = egui::vec2(56., 38.);
         const LINE_SPACING: f32 = 1.;
 
         let text_width = ((ui.available_width() * 0.225).min(MAX_WIDTH)
-            - LOGO_SIZE
+            - MENU_BUTTON_SIZE.x
             - ui.spacing().item_spacing.x)
             .max(0.);
-        let (logo, _) = ui.allocate_exact_size(egui::Vec2::splat(LOGO_SIZE), Sense::hover());
-        icons::logo(ui.painter(), logo);
+        self.main_menu(ui, colors, MENU_BUTTON_SIZE);
 
         let status = if self.save_error.is_some() {
             tr!("app.unsaved")
@@ -3118,187 +3323,6 @@ impl BenchUpApp {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         self.project_heading(ui, colors, foreground);
                         ui.add_space(8.);
-                        let mut menus = AppBarMenus::new(ui);
-                        menus.show(ui, tr!("app.file"), |ui| {
-                            ui.visuals_mut().override_text_color = Some(colors.ink);
-                            for (label, icon, modifiers, key, action) in [
-                                (tr!("app.new_project"), "new", egui::Modifiers::COMMAND, Key::N, 0),
-                                (tr!("common.open"), "open", egui::Modifiers::COMMAND, Key::O, 1),
-                                (tr!("common.save"), "save", egui::Modifiers::COMMAND, Key::S, 2),
-                                (tr!("app.save_as"), "save", egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S, 3),
-                            ] {
-                                let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, key));
-                                if ui.add(Self::menu_item_button(ui, label, Some(icon)).shortcut_text(shortcut)).menu_activated() {
-                                    match action {
-                                        0 => self.request_project(projects::Action::New, &ctx),
-                                        1 => self.request_project(projects::Action::Open, &ctx),
-                                        2 => self.save_project(&ctx, false),
-                                        _ => self.save_project(&ctx, true),
-                                    }
-                                    ui.close();
-                                }
-                                #[cfg(not(target_arch = "wasm32"))]
-                                if action == 1 {
-                                    self.recent_projects_menu(ui, &ctx);
-                                }
-                            }
-                            if self.account.sharing_available() && ui.add(Self::menu_item_button(ui, self.share_menu_label(), Some("share"))).menu_activated() { self.start_sharing(&ctx); ui.close(); }
-                            ui.separator();
-                            Self::menu_submenu(ui, tr!("app.import"), None, |ui| {
-                                for (extension, label, help) in [
-                                    ("skp", tr!("app.sketchup_skp"), tr!("app.editable_groups_holes_and_solid_colors_no_textures")),
-                                    ("stl", tr!("app.stl_stl_millimetres"), tr!("app.ascii_or_binary_geometry_only_coordinates_interpreted_as")),
-                                    ("obj", tr!("app.wavefront_obj_obj_metres"), tr!("app.faces_and_lines_including_negative_vertex_indices_metres")),
-                                    ("dxf", tr!("app.dxf_2d_dxf"), tr!("app.text_dxf_line_straight_lwpolyline_arc_and_circle")),
-                                ] {
-                                    if ui.add(Self::menu_item_button(ui, label, None)).on_hover_text(help).menu_activated() && !self.project.blocked() {
-                                        self.project.import_format = extension.into();
-                                        self.import_model(&ctx);
-                                        ui.close();
-                                    }
-                                }
-                            });
-                            Self::menu_submenu(ui, tr!("app.export"), None, |ui| {
-                                for (stl, label, help) in [
-                                    (false, tr!("app.wavefront_obj_obj"), tr!("app.visible_edges_and_triangulated_faces_in_metres_z")),
-                                    (true, tr!("app.stl_stl_millimetres"), tr!("app.binary_stl_of_visible_faces_in_millimetres_z")),
-                                ] {
-                                    if ui.add(Self::menu_item_button(ui, label, None)).on_hover_text(help).menu_activated() && !self.project.blocked() {
-                                        self.project.export_stl = stl;
-                                        self.export_model(&ctx);
-                                        ui.close();
-                                    }
-                                }
-                            });
-                            ui.separator();
-                            if ui.add(Self::menu_item_button(ui, tr!("app.settings"), Some("settings"))).menu_activated() {
-                                self.settings_open = true;
-                                ui.close();
-                            }
-                            #[cfg(not(target_arch = "wasm32"))]
-                            {
-                                ui.separator();
-                                if ui.add(Self::menu_item_button(ui, tr!("app.quit"), None)).menu_activated() {
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                    ui.close();
-                                }
-                            }
-                        });
-                        menus.show(ui, tr!("app.edit"), |ui| {
-                            ui.visuals_mut().override_text_color = Some(colors.ink);
-                            Self::configure_entity_menu(ui);
-                            for (redo, action, label, modifiers) in [
-                                (false, tr!("common.undo"), self.doc.history.undo_label().map(str::to_owned), egui::Modifiers::COMMAND),
-                                (true, tr!("common.redo"), self.doc.history.redo_label().map(str::to_owned), egui::Modifiers::COMMAND | egui::Modifiers::SHIFT),
-                            ] {
-                                let enabled = label.is_some();
-                                let label = label.map(|label| tr!("app.history_menu_action", action = action, label = label)).unwrap_or_else(|| action.to_owned());
-                                let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, Key::Z));
-                                if ui.add_enabled(enabled, Self::menu_item_button(ui, label, Some(if redo { "redo" } else { "undo" })).shortcut_text(shortcut)).menu_activated() {
-                                    self.undo(&ctx, redo);
-                                    ui.close();
-                                }
-                            }
-                            ui.separator();
-                            self.context_position = None;
-                            self.entity_menu(ui, |_, _| {});
-                            ui.separator();
-                            if ui.add_enabled(!self.doc.model.guides.is_empty() && !self.project.blocked(), Self::menu_item_button(ui, tr!("app.delete_guides"), None)).menu_activated() {
-                                self.delete_construction_guides(&ctx);
-                                ui.close();
-                            }
-                        });
-                        menus.show(ui, tr!("app.view"), |ui| {
-                            ui.visuals_mut().override_text_color = Some(colors.ink);
-                            self.view_menu(ui);
-                        });
-                        menus.show(ui, tr!("app.tools"), |ui| {
-                            ui.visuals_mut().override_text_color = Some(colors.ink);
-                            if ui.add_enabled(self.selected_fastener_pair(&ctx).is_some(), Self::menu_item_button(ui, tr!("app.wood_joinery"), Some("connections/wood_joinery"))).menu_activated() {
-                                self.context_action(&ctx, context_menu::ContextAction::WoodJoinery);
-                                ui.close();
-                            }
-                            let glue_enabled = !self.project.blocked()
-                                && self.history_preview.is_none()
-                                && self.selected.len() >= 2;
-                            if ui.add_enabled(glue_enabled, Self::menu_item_button(ui, tr!("wood_glue.automatic"), Some("wood_glue")))
-                                .on_hover_text(tr!("wood_glue.automatic_hint"))
-                                .menu_activated() {
-                                self.glue_selection(&ctx);
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.generate_time_cost_estimates"), Some("export_pdf")))
-                                .on_hover_text(tr!("app.export_time_and_cost_estimates_as_pdf"))
-                                .menu_activated() {
-                                self.export_time_estimates(&ctx);
-                                ui.close();
-                            }
-                            if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.print_workshop_labels"), Some("export_pdf")))
-                                .on_hover_text(tr!("app.create_a_printable_label_for_each_piece_in"))
-                                .menu_activated() {
-                                self.prepare_cut_report(CutReport::WorkshopLabels);
-                                ui.close();
-                            }
-                            if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.prepare_cutting_plan"), Some("dimension")))
-                                .on_hover_text(tr!("app.summarize_matching_parts_and_export_finished_cutting_dimensions"))
-                                .menu_activated() {
-                                self.prepare_cut_report(CutReport::CuttingPlan);
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.screenshot"), Some("screenshot"))).menu_activated() {
-                                self.screenshot.open = true;
-                                ui.close();
-                            }
-                        });
-                        menus.show(ui, tr!("app.help"), |ui| {
-                            ui.visuals_mut().override_text_color = Some(colors.ink);
-                            if ui.add(Self::menu_item_button(ui, tr!("app.keyboard_shortcuts"), None)).menu_activated() {
-                                self.help = true;
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.add(Self::menu_item_button(ui, tr!("app.report_a_bug"), None)).menu_activated() {
-                                crate::system_info::request_issue(&ctx);
-                                ui.close();
-                            }
-                            if ui.add(Self::menu_item_button(ui, tr!("app.github"), None)).menu_activated() {
-                                ctx.open_url(egui::OpenUrl::new_tab("https://github.com/regenova/benchup"));
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.add(Self::menu_item_button(ui, tr!("app.download_desktop_app"), Some("import"))).menu_activated() {
-                                ctx.open_url(egui::OpenUrl::new_tab("https://benchup3d.github.io/benchup/"));
-                                ui.close();
-                            }
-                            if ui.add(Self::menu_item_button(ui, tr!("app.release_notes"), None)).menu_activated() {
-                                self.release_notes.open();
-                                ui.close();
-                            }
-                            #[cfg(not(target_arch = "wasm32"))]
-                            if ui.add(Self::menu_item_button(ui, tr!("app.check_for_updates"), Some("import"))).menu_activated() {
-                                self.updates.open = true;
-                                self.updates.check(&ctx, false);
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.add(Self::menu_item_button(ui, tr!("app.system_information"), None)).menu_activated() {
-                                crate::system_info::open(&ctx);
-                                ui.close();
-                            }
-                            if ui.add(Self::menu_item_button(ui, tr!("app.about_benchup"), Some("info"))).menu_activated() {
-                                self.about = true;
-                                ui.close();
-                            }
-                        });
-                        menus.finish(ui);
-                        let (separator, _) = ui.allocate_exact_size(egui::vec2(32., 24.), Sense::hover());
-                        ui.painter().vline(
-                            separator.center().x,
-                            separator.y_range(),
-                            Stroke::new(1., if dark { colors.border } else { colors.muted.gamma_multiply(0.8) }),
-                        );
                         ui.scope(|ui| {
                             // Match the axis-lock buttons despite the AppBar's flat menu style.
                             ui.visuals_mut().widgets.inactive = ctx.global_style().visuals.widgets.inactive;

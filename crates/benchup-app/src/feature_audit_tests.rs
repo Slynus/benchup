@@ -325,12 +325,10 @@ fn check_option(key: &str, label: &str) {
                 | "color_by_tag"
         );
         let position = if view_option {
-            h.click(text_position(&output, "View"));
-            let output = h.frame(vec![], egui::Modifiers::NONE);
+            let output = h.open_main_menu_section("View");
             menu_text_position(&output, label)
         } else if key.starts_with("section_") {
-            h.click(text_position(&output, "View"));
-            let output = h.frame(vec![], egui::Modifiers::NONE);
+            let output = h.open_main_menu_section("View");
             h.click(menu_text_position(&output, "Sections"));
             let output = h.frame(vec![], egui::Modifiers::NONE);
             text_position(&output, label)
@@ -388,9 +386,7 @@ fn section_axes_control_plane_visibility() {
         }
     }
     let mut h = options_workspace();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "View"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Sections"));
     for (label, axes) in [
         ("Z · horizontal", [false, false, false]),

@@ -248,16 +248,9 @@ impl BenchUpApp {
         let mut response = row.inner;
         let padding_response = row.response.interact(egui::Sense::click());
         let press = padding_response.menu_press_target();
-        let released = press == Some(MenuPress::Released);
-        if (padding_response.clicked() || released) && !response.clicked() {
+        if (padding_response.clicked() || press == Some(MenuPress::Released)) && !response.clicked() {
             *checked = !*checked;
             response.mark_changed();
-        }
-        if released && egui::menu::find_menu_root(ui)
-            .info.tags.get_downcast::<egui::menu::MenuConfig>(egui::menu::MenuConfig::MENU_CONFIG_TAG)
-            .is_some_and(|config| config.close_behavior == egui::PopupCloseBehavior::CloseOnClick)
-        {
-            ui.close();
         }
         let response = response.union(padding_response);
         if press.is_some() || response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {

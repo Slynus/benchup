@@ -413,16 +413,22 @@ fn grain_tool_previews_and_edits_multiple_selected_parts_in_one_step() {
 }
 
 #[test]
-fn view_menu_toggles_grain_visibility_without_editing_the_model() {
+fn view_menu_stays_open_while_toggling_display_preferences() {
     let mut h = Harness::new();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(h.app.doc.display.grain_direction);
-    h.click(text_position(&output, "View"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let edge_lengths = h.app.doc.display.face_side_lengths;
+    let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Show Grain Direction"));
     assert!(!h.app.doc.display.grain_direction);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&output, tr!("sidebar.selected_edge_lengths")));
+    assert_ne!(h.app.doc.display.face_side_lengths, edge_lengths);
+    assert!(egui::Popup::is_any_open(&h.ctx));
     assert!(!h.app.project.modified);
     assert!(h.app.doc.history.is_empty());
+
+    h.click(h.app.viewport.center());
+    assert!(!egui::Popup::is_any_open(&h.ctx));
 }
 
 #[test]
@@ -600,6 +606,20 @@ impl Harness {
     fn click(&mut self, pos: Pos2) -> egui::FullOutput {
         self.pointer(pos, egui::PointerButton::Primary, true, false);
         self.pointer(pos, egui::PointerButton::Primary, false, false)
+    }
+    // A point on the logo in the leading button.
+    const MAIN_MENU_BUTTON: Pos2 = egui::pos2(35., 32.);
+
+    fn open_main_menu(&mut self) -> egui::FullOutput {
+        self.frame(vec![], egui::Modifiers::NONE);
+        self.click(Self::MAIN_MENU_BUTTON);
+        self.frame(vec![], egui::Modifiers::NONE)
+    }
+
+    fn open_main_menu_section(&mut self, section: &str) -> egui::FullOutput {
+        let menu = self.open_main_menu();
+        self.click(menu_text_position(&menu, section));
+        self.frame(vec![], egui::Modifiers::NONE)
     }
     fn at(&self, p: DVec3) -> Pos2 {
         self.app.viewport.min
@@ -2369,7 +2389,7 @@ fn snapping_menu_has_independent_targets_without_a_master_switch() {
     assert!(h.app.doc.snap_to_geometry);
     assert!(h.app.doc.snap_to_axes);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let snapping = dropdown_position(&output);
+    let snapping = dropdown_position(&output, |point| point.y >= 64.);
     h.click(snapping);
     let menu = h.frame(vec![], egui::Modifiers::NONE);
     fn has_master_switch(shape: &egui::Shape) -> bool {
@@ -3322,21 +3342,25 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
     }
 }
 
-fn dropdown_position(output: &egui::FullOutput) -> Pos2 {
-    fn locate(shape: &egui::Shape) -> Option<Pos2> {
+fn dropdown_position(output: &egui::FullOutput, includes: impl Fn(Pos2) -> bool) -> Pos2 {
+    fn locate(shape: &egui::Shape, includes: &impl Fn(Pos2) -> bool) -> Option<Pos2> {
         match shape {
             egui::Shape::Path(path)
                 if path.closed && path.points.len() == 3
                     && path.points[1] - path.points[0] == egui::vec2(8., 0.)
                     && path.points[2] - path.points[0] == egui::vec2(4., 4.) =>
             {
-                Some(path.points[0] + egui::vec2(4., 2.))
+                let center = path.points[0] + egui::vec2(4., 2.);
+                includes(center).then_some(center)
             }
-            egui::Shape::Vec(shapes) => shapes.iter().find_map(locate),
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| locate(shape, includes)),
             _ => None,
         }
     }
-    output.shapes.iter().find_map(|shape| locate(&shape.shape))
+    output
+        .shapes
+        .iter()
+        .find_map(|shape| locate(&shape.shape, &includes))
         .expect("Missing vector dropdown indicator")
 }
 
@@ -3413,22 +3437,39 @@ fn open_context_menu(h: &mut Harness, point: Pos2) -> egui::FullOutput {
 }
 
 #[test]
-fn clicking_the_open_app_bar_menu_keeps_it_open() {
-    let mut h = Harness::new();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    let file = text_position(&output, tr!("app.file"));
+fn main_menu_chevron_opens_all_sections_at_wide_and_minimum_widths() {
+    for width in [1440., 800.] {
+        let mut h = Harness::new();
+        h.size.x = width;
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let chevron = dropdown_position(&output, |point| point.y < 64.);
+        h.click(chevron);
+        let menu = h.frame(vec![], egui::Modifiers::NONE);
+        let positions = [
+            tr!("app.file"),
+            tr!("app.edit"),
+            tr!("app.view"),
+            tr!("app.tools"),
+            tr!("app.help"),
+        ]
+        .map(|label| menu_text_position(&menu, label));
+        assert!(positions.windows(2).all(|pair| pair[0].y < pair[1].y));
+        h.key(Key::Escape);
+        assert!(!egui::Popup::is_any_open(&h.ctx));
+    }
+}
 
-    h.click(file);
-    h.frame(vec![], egui::Modifiers::NONE);
-    h.click(file);
-    let menu = h.frame(vec![], egui::Modifiers::NONE);
+#[test]
+fn clicking_the_open_main_menu_keeps_nested_menus_open() {
+    let mut h = Harness::new();
+    let menu = h.open_main_menu_section(tr!("app.file"));
     let import = menu_text_position(&menu, tr!("app.import"));
 
     h.frame(vec![egui::Event::PointerMoved(import)], egui::Modifiers::NONE);
     let submenu = h.frame(vec![], egui::Modifiers::NONE);
     menu_text_position(&submenu, tr!("app.sketchup_skp"));
 
-    h.click(file);
+    assert!(window_commands(&h.click(Harness::MAIN_MENU_BUTTON)).is_empty());
     let submenu = h.frame(vec![], egui::Modifiers::NONE);
     menu_text_position(&submenu, tr!("app.sketchup_skp"));
 
@@ -3437,25 +3478,24 @@ fn clicking_the_open_app_bar_menu_keeps_it_open() {
 }
 
 #[test]
-fn dragging_from_an_app_bar_title_opens_the_menu_and_activates_on_release() {
+fn dragging_from_the_main_menu_button_activates_a_command_on_release() {
     for switch_menu in [false, true] {
         let mut h = Harness::new();
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        let help = text_position(&output, tr!("app.help"));
-        let title = if switch_menu {
-            text_position(&output, tr!("app.file"))
-        } else {
-            help
-        };
-
-        h.pointer(title, egui::PointerButton::Primary, true, false);
+        h.pointer(Harness::MAIN_MENU_BUTTON, egui::PointerButton::Primary, true, false);
         assert!(egui::Popup::is_any_open(&h.ctx));
-        if switch_menu {
-            h.frame(vec![egui::Event::PointerMoved(help)], egui::Modifiers::NONE);
-        }
         let menu = h.frame(vec![], egui::Modifiers::NONE);
-        let shortcuts = menu_text_position(&menu, tr!("app.keyboard_shortcuts"));
-        h.frame(vec![egui::Event::PointerMoved(shortcuts)], egui::Modifiers::NONE);
+        let help = menu_text_position(&menu, tr!("app.help"));
+        if switch_menu {
+            let file = menu_text_position(&menu, tr!("app.file"));
+            h.frame(vec![egui::Event::PointerMoved(file)], egui::Modifiers::NONE);
+            let file_menu = h.frame(vec![], egui::Modifiers::NONE);
+            menu_text_position(&file_menu, tr!("app.new_project"));
+        }
+        h.frame(vec![egui::Event::PointerMoved(help)], egui::Modifiers::NONE);
+        let help_menu = h.frame(vec![], egui::Modifiers::NONE);
+        let shortcuts = menu_text_position(&help_menu, tr!("app.keyboard_shortcuts"));
+        let output = h.frame(vec![egui::Event::PointerMoved(shortcuts)], egui::Modifiers::NONE);
+        assert!(window_commands(&output).is_empty());
         assert!(!h.app.help);
         h.pointer(shortcuts, egui::PointerButton::Primary, false, false);
         assert!(h.app.help);
@@ -3464,16 +3504,17 @@ fn dragging_from_an_app_bar_title_opens_the_menu_and_activates_on_release() {
 }
 
 #[test]
-fn app_bar_press_can_select_in_a_submenu_or_release_outside() {
+fn main_menu_press_can_select_in_a_nested_submenu_or_release_outside() {
     for select_item in [false, true] {
         let mut h = Harness::new();
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        let view = text_position(&output, tr!("app.view"));
         let initial_cuts = h.app.doc.display.section_cuts;
 
-        h.pointer(view, egui::PointerButton::Primary, true, false);
+        h.pointer(Harness::MAIN_MENU_BUTTON, egui::PointerButton::Primary, true, false);
         let menu = h.frame(vec![], egui::Modifiers::NONE);
-        let sections = menu_text_position(&menu, tr!("view_controls.sections"));
+        let view = menu_text_position(&menu, tr!("app.view"));
+        h.frame(vec![egui::Event::PointerMoved(view)], egui::Modifiers::NONE);
+        let view_menu = h.frame(vec![], egui::Modifiers::NONE);
+        let sections = menu_text_position(&view_menu, tr!("view_controls.sections"));
         h.frame(vec![egui::Event::PointerMoved(sections)], egui::Modifiers::NONE);
         let submenu = h.frame(vec![], egui::Modifiers::NONE);
         let cuts = menu_text_position(&submenu, tr!("view_controls.section_cuts"));
@@ -6102,9 +6143,7 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "View"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Axes"));
     h.key(Key::Escape);
     assert!(!h.app.doc.display.axes);
@@ -6345,11 +6384,11 @@ fn view_sidebar_buttons_set_projection_without_resizing() {
 #[test]
 fn tools_menu_opens_cutting_plan_scope_dialog_directly() {
     let mut h = Harness::new();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    let edit = text_position(&output, "Edit");
-    let tools = text_position(&output, "Tools");
-    let help = text_position(&output, "Help");
-    assert!(edit.x < tools.x && tools.x < help.x);
+    let output = h.open_main_menu();
+    let edit = menu_text_position(&output, "Edit");
+    let tools = menu_text_position(&output, "Tools");
+    let help = menu_text_position(&output, "Help");
+    assert!(edit.y < tools.y && tools.y < help.y);
     h.click(tools);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, "Prepare cutting plan…"));
@@ -6369,9 +6408,7 @@ fn workshop_labels_use_the_shared_cut_report_scope() {
     let mut h = Harness::new();
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     h.app.selected.insert(edge);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Tools"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("Tools");
     h.click(text_position(&output, "Print Workshop Labels…"));
     assert_eq!(h.app.project.cut_report, Some((CutReport::WorkshopLabels, true)));
 
@@ -6392,9 +6429,7 @@ fn workshop_labels_use_the_shared_cut_report_scope() {
 fn tools_screenshot_dialog_supports_multiple_views_and_cancels_without_editing() {
     let mut h = Harness::new();
     let before = h.app.doc.clone();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Tools"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("Tools");
     h.click(text_position(&output, "Screenshot"));
     assert!(h.app.screenshot.open);
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -6906,9 +6941,7 @@ fn materials_revert_button_clears_only_selected_treatment_overrides_and_is_undoa
 #[test]
 fn system_information_opens_from_help_and_copies_the_report() {
     let mut h = Harness::new();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Help"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("Help");
     h.click(menu_text_position(&output, "System information"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let copy = text_position(&output, "Copy to clipboard");
@@ -7359,9 +7392,7 @@ fn wood_glue_pointer_clicks_and_automatic_selection_record_one_edit_each() {
     h.app.set_tool(Tool::Select);
     h.app.selected = BTreeSet::from([a, b]);
     let apply_automatic = |h: &mut Harness| {
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, tr!("app.tools")));
-        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.open_main_menu_section(tr!("app.tools"));
         h.click(menu_text_position(&output, tr!("wood_glue.automatic")));
     };
     apply_automatic(&mut h);
@@ -7650,9 +7681,7 @@ fn view_menu_localizes_display_options_and_toggles_selected_edge_lengths_without
         h.app.general_settings.language = language.into();
         benchup_core::i18n::set_language(language);
         let before = h.app.doc.display.face_side_lengths;
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, view));
-        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.open_main_menu_section(view);
         menu_text_position(&output, wireframe);
         h.click(menu_text_position(&output, lengths));
         h.key(Key::Escape);
@@ -8151,9 +8180,7 @@ fn reference_volume_is_below_sections_and_toggles_from_the_view_menu() {
     let mut h = Harness::new();
     h.app.general_settings.volume.add_entry();
     h.app.general_settings.volume.entries[1].name = "Room".into();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("app.view")));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section(tr!("app.view"));
     let sections = text_position(&output, tr!("view_controls.sections"));
     let reference = text_position(&output, tr!("settings.printer_and_tool_volume"));
     assert!(reference.y > sections.y);

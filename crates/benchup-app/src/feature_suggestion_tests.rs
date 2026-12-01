@@ -19,9 +19,7 @@ fn suggest_feature_opens_new_github_issue_directly() {
 #[test]
 fn report_bug_opens_new_github_issue_with_diagnostics() {
     let mut h = Harness::new();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Help"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("Help");
     let output = h.click(menu_text_position(&output, "Report a bug"));
     assert!(output.platform_output.commands.iter().any(|command| {
         matches!(command, egui::OutputCommand::OpenUrl(url)
