@@ -285,6 +285,7 @@ pub fn background_control(ui: &mut egui::Ui, display: &mut DisplaySettings) -> e
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::ContextExt as _;
     use benchup_core::{DVec2, DVec3, Document};
 
     #[test]

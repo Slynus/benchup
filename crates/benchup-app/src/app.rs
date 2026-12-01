@@ -5249,14 +5249,33 @@ impl BenchUpApp {
             Tool::Line => egui::vec2(-0.95, 0.95),
             _ => Vec2::ZERO,
         } * (size * 0.36);
-        // Keep tool icons clear of the snapped anchor, as for Dimensions.
-        let offset = if tool.is_measuring()
+        // Keep tool icons clear of the action point, even for exact snaps.
+        let measurement_tool = Tool::MEASUREMENT_MENU.contains(&tool);
+        let offset = if measurement_tool
             || matches!(tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::PushPull | Tool::Offset)
         {
             egui::vec2(15., 15.)
         } else {
             Vec2::ZERO
         };
+        if measurement_tool && self.gpu_ready && self.history_preview.is_none() {
+            let painter = ctx.layer_painter(response.layer_id).with_clip_rect(response.rect);
+            let snap = self.snap.and_then(|snap| {
+                self.doc.camera.project(snap.point, dv(response.rect.size()))
+                    .map(|point| (response.rect.min + pv(point), snap.kind))
+            });
+            if let Some((point, kind)) = snap {
+                // Text and Image already share the drawing inference overlay.
+                if tool.is_measuring() && tool != Tool::Text {
+                    measurement_tools::paint_anchor(&painter, point, kind);
+                }
+            } else {
+                // Screen-space feedback remains available when there is no
+                // world target to project, including free dimension placement.
+                let color = Palette::for_painter(&painter).muted;
+                painter.circle_stroke(pos, 4., Stroke::new(1.5, color));
+            }
+        }
         #[cfg(target_arch = "wasm32")]
         if crate::tool_cursor::show(ctx, tool, hotspot, offset) {
             ctx.set_cursor_icon(egui::CursorIcon::None);

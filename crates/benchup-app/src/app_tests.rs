@@ -7257,6 +7257,55 @@ fn space_mouse_fit_button_frames_the_model() {
 }
 
 #[test]
+fn measurement_anchor_survives_hidden_dimensions_and_completed_measurements() {
+    let mut h = Harness::new();
+    h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+    h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
+    h.app.doc.display.dimensions = false;
+    let endpoint = h.at(DVec3::ZERO);
+    let pointer = endpoint + egui::vec2(2., 2.);
+    for tool in [Tool::Dimensions, Tool::TapeMeasure, Tool::Protractor] {
+        h.app.set_tool(tool);
+        let output = h.frame(vec![egui::Event::PointerMoved(pointer)], egui::Modifiers::NONE);
+        assert!(h.app.snap.unwrap().point.abs_diff_eq(DVec3::ZERO, 1e-8));
+        assert!(has_anchor_ring(&output, endpoint), "{tool:?}");
+    }
+
+    h.app.doc.display.dimensions = true;
+    h.app.set_tool(Tool::TapeMeasure);
+    h.app.create_guides = false;
+    h.click(endpoint);
+    h.click(h.at(DVec3::X));
+    assert!(h.app.measurement.as_ref().unwrap().complete);
+    let output = h.frame(vec![egui::Event::PointerMoved(pointer)], egui::Modifiers::NONE);
+    assert!(has_anchor_ring(&output, endpoint));
+}
+
+#[test]
+fn free_dimension_placement_shows_the_anchor_at_the_pointer() {
+    let mut h = Harness::new();
+    h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
+    h.app.set_tool(Tool::Dimensions);
+    h.app.snap_to_measurements = false;
+    h.click(h.at(DVec3::ZERO));
+    h.click(h.at(DVec3::X));
+    assert_eq!(h.app.measurement.as_ref().unwrap().points.len(), 2);
+
+    let pointer = h.at(DVec3::Y);
+    let output = h.frame(vec![egui::Event::PointerMoved(pointer)], egui::Modifiers::NONE);
+    assert!(h.app.snap.is_none());
+    assert!(has_anchor_ring(&output, pointer));
+}
+
+fn has_anchor_ring(output: &egui::FullOutput, point: Pos2) -> bool {
+    output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Circle(circle)
+            if circle.center.distance(point) < 0.01 && circle.radius == 4.
+                && circle.stroke.width == 1.5)
+    })
+}
+
+#[test]
 fn protractor_automatically_keeps_a_persistent_selectable_undoable_dimension() {
     let mut h = Harness::new();
     h.app.create_guides = false;
