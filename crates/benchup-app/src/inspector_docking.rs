@@ -813,9 +813,20 @@ impl BenchUpApp {
                 InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
                 InspectorSection::Materials => self.materials_contents(ui),
                 InspectorSection::History => self.history_contents(ui),
+                InspectorSection::Appearance => self.appearance_contents(ui),
+                InspectorSection::Router => self.router_contents(ui),
                 InspectorSection::Fasteners => {}
             },
         );
+        if !floating
+            && section == InspectorSection::Router
+            && std::mem::take(&mut self.router_editor.scroll_to)
+        {
+            // Reveal the header and as many controls as fit in the current pane.
+            let height = panel.response.rect.height().min(ui.clip_rect().height());
+            let target = Rect::from_min_size(pos, egui::vec2(width, height));
+            ui.scroll_to_rect_animation(target, None, egui::style::ScrollAnimation::none());
+        }
         let mut header = panel.inner;
         let action_rect = matches!(
             section,

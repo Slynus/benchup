@@ -3639,7 +3639,7 @@ impl BenchUpApp {
                         crate::system_info::request_issue(&ctx);
                     }
                     ui.scope(|ui| {
-                        // Match the undo/redo buttons despite the AppBar's flat menu style.
+                        // Use the standard button style for the theme toggle.
                         ui.visuals_mut().widgets.inactive = ctx.global_style().visuals.widgets.inactive;
                         let tooltip = if dark { tr!("app.switch_to_light_mode") } else { tr!("app.switch_to_dark_mode") };
                         let response = ui.add(
@@ -3663,8 +3663,6 @@ impl BenchUpApp {
                         self.project_heading(ui, colors, foreground);
                         ui.add_space(8.);
                         ui.scope(|ui| {
-                            // Match the axis-lock buttons despite the AppBar's flat menu style.
-                            ui.visuals_mut().widgets.inactive = ctx.global_style().visuals.widgets.inactive;
                             for (redo, kind, action, label) in [
                                 (false, "undo", tr!("common.undo"), self.doc.history.undo_label().map(str::to_owned)),
                                 (true, "redo", tr!("common.redo"), self.doc.history.redo_label().map(str::to_owned)),
@@ -3675,7 +3673,7 @@ impl BenchUpApp {
                                     .unwrap_or_else(|| action.to_owned());
                                 let response = ui.add_enabled(
                                     enabled,
-                                    egui::Button::new("").min_size(egui::vec2(32., 32.)).stroke(Stroke::new(1., foreground.gamma_multiply(0.65))),
+                                    egui::Button::new("").min_size(egui::vec2(32., 32.)).stroke(Stroke::NONE),
                                 );
                                 icons::line_icon(
                                     ui.painter(),
@@ -4215,35 +4213,38 @@ impl BenchUpApp {
                 );
             }
         }
-        if self.selected.is_empty() {
-            self.router_properties(ui);
+    }
+
+    fn appearance_contents(&mut self, ui: &mut egui::Ui) {
+        if self.selected.is_empty()
+            || self.tool == Tool::Image
+            || self.selected_reference_image().is_some()
+        {
+            ui.text_weak(tr!("app.select_geometry_to_edit_appearance"));
             return;
         }
+        self.paint_color_controls(ui, false);
         ui.add_space(8.);
-        sidebar::inspector_section(ui, tr!("app.appearance"), "entity_appearance", true, |ui| {
-            self.paint_color_controls(ui, false);
-            ui.add_space(8.);
-            if ui
-                .add_enabled(
-                    !self.selected.is_empty() && !self.doc.model.selection_locked(&self.selected),
-                    egui::Button::new(tr!("app.clear_color")).min_size(egui::vec2(
-                        ui.available_width(),
-                        ui.spacing().interact_size.y,
-                    )),
-                )
-                .on_hover_text(tr!("app.remove_color_from_the_selected_items_and_all"))
-                .clicked()
-            {
-                let before = self.doc.model.clone();
-                match self.doc.model.clear_colors(&self.selected) {
-                    Ok(()) => self.finish_edit(tr!("app.clear_color_2"), before, ui.ctx()),
-                    Err(message) => self.say(ui.ctx(), message),
-                }
+        if ui
+            .add_enabled(
+                !self.doc.model.selection_locked(&self.selected),
+                egui::Button::new(tr!("app.clear_color")).min_size(egui::vec2(
+                    ui.available_width(),
+                    ui.spacing().interact_size.y,
+                )),
+            )
+            .on_hover_text(tr!("app.remove_color_from_the_selected_items_and_all"))
+            .clicked()
+        {
+            let before = self.doc.model.clone();
+            match self.doc.model.clear_colors(&self.selected) {
+                Ok(()) => self.finish_edit(tr!("app.clear_color_2"), before, ui.ctx()),
+                Err(message) => self.say(ui.ctx(), message),
             }
-            ui.text_label(self.paint_instructions());
-        });
-        self.router_properties(ui);
+        }
+        ui.text_label(self.paint_instructions());
     }
+
     fn property(ui: &mut egui::Ui, label: &str, value: &str) {
         Self::property_row(ui, label, value);
         ui.add_space(3.);
@@ -4359,7 +4360,7 @@ impl BenchUpApp {
         use sidebar::InspectorSide;
 
         self.connection_sidebar_selection(ui.ctx());
-        self.reveal_router_properties(ui.ctx());
+        self.reveal_router_section(ui.ctx());
         self.begin_inspector_layout(ui);
         if !self.inspector {
             self.cancel_inspector_drag(ui.ctx());

@@ -941,6 +941,11 @@ color!(color_horizon_picker, "horizon_color");
 #[test]
 fn appearance_is_visible_for_selection_and_icon_only_paint_menu_precedes_snapping() {
     let mut h = Harness::new();
+    h.app.inspector_layout = sidebar::InspectorLayout::right_only(&[
+        sidebar::InspectorSection::EntityInfo, sidebar::InspectorSection::Appearance,
+    ]);
+    sidebar::set_section_open(&h.ctx, "entity_info", false);
+    sidebar::set_section_open(&h.ctx, "entity_appearance", true);
     let face = modeling_rectangle(&mut h);
     h.app.selected.insert(face);
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -967,6 +972,11 @@ fn appearance_is_visible_for_selection_and_icon_only_paint_menu_precedes_snappin
 #[test]
 fn appearance_color_changes_without_activating_paint() {
     let mut h = Harness::new();
+    h.app.inspector_layout = sidebar::InspectorLayout::right_only(&[
+        sidebar::InspectorSection::EntityInfo, sidebar::InspectorSection::Appearance,
+    ]);
+    sidebar::set_section_open(&h.ctx, "entity_info", false);
+    sidebar::set_section_open(&h.ctx, "entity_appearance", true);
     let face = modeling_rectangle(&mut h);
     h.app.selected.insert(face);
     let tool = h.app.tool;

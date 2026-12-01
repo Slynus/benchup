@@ -153,7 +153,7 @@ struct CachedRegion {
 
 /// Root is the assembled overview; inside an object, show only joints between
 /// its immediate children. Opening a board suspends its assembly joints, while
-/// routing stays visible so its edge settings can be edited in Properties.
+/// routing stays visible so its edge settings can be edited in the Router section.
 fn joint_in_view(model: &Model, connection: &Connection) -> bool {
     model.edit_context.is_none()
         || connection.members.iter().all(|member| model.entity_in_context(*member) == Some(*member))

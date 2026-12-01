@@ -533,7 +533,7 @@ impl Harness {
         // Fresh-layout defaults and restoration have separate preference tests.
         use sidebar::InspectorSection::*;
         let order = [Outliner, EntityInfo, Units, Components, Tags, Display, View,
-            TimeCostEstimates, Materials, History];
+            TimeCostEstimates, Materials, History, Appearance, Router];
         harness.app.inspector_order = order;
         harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
         for key in ["outliner", "entity_info", "units", "components", "tags",
@@ -6295,6 +6295,8 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
         ]
     );
     let order = h.app.inspector_order;
@@ -7619,7 +7621,7 @@ fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         h.app.set_tool(Tool::Router);
         h.frame(vec![], egui::Modifiers::NONE);
         let inspector = h.frame(vec![], egui::Modifiers::NONE);
-        text_position(&inspector, tr!("sidebar.properties"));
+        text_position(&inspector, tr!("router.router"));
         let initial = h.app.doc.history.position();
         let pos = h.at(edge_midpoints[0]);
         h.frame(vec![egui::Event::PointerMoved(pos)], egui::Modifiers::NONE);
@@ -7631,6 +7633,8 @@ fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         assert_eq!(h.app.selected, BTreeSet::from([edges[0]]));
         assert_eq!(h.app.tool, Tool::Select);
         assert_eq!(h.app.doc.history.position(), initial);
+        // The first layout measures the expanded Router. The next paints at its scroll offset.
+        h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
         h.click(text_position(
             &output,
@@ -7643,11 +7647,13 @@ fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         assert_eq!(h.app.doc.history.position(), initial + 1);
         h.click(h.at(edge_midpoints[1]));
         assert!(!h.app.doc.model.routes.contains_key(&edges[1]));
+        h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        let card = text_position(&output, benchup_core::router::Profile::Roundover.label());
+        let roundover = benchup_core::router::Profile::Roundover.label();
+        let card = text_position(&output, roundover);
         let before_hover = h.app.doc.model.clone();
         let rendered_revision = h.app.render_model.revision();
-        h.frame(vec![egui::Event::PointerMoved(card)], egui::Modifiers::NONE);
+        let output = h.frame(vec![egui::Event::PointerMoved(card)], egui::Modifiers::NONE);
         assert_eq!(h.app.render_model.revision(), rendered_revision);
         assert_eq!(
             h.app.router.settings.profile,
@@ -7655,7 +7661,7 @@ fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         );
         assert_eq!(h.app.doc.model, before_hover);
         assert_eq!(h.app.doc.history.position(), initial + 1);
-        h.click(card);
+        h.click(text_position(&output, roundover));
         assert_eq!(
             h.app.doc.model.routes[&edges[1]].profile,
             benchup_core::router::Profile::Roundover
@@ -7668,6 +7674,7 @@ fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         );
         assert_eq!(h.app.doc.model.vertices, stock);
         h.click(h.at(edge_midpoints[0]));
+        h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
         h.click(text_position(
             &output,
@@ -7692,7 +7699,7 @@ fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
 }
 
 #[test]
-fn select_edge_reveals_router_inside_properties_for_loose_and_grouped_geometry() {
+fn select_edge_reveals_router_with_properties_collapsed_for_loose_and_grouped_geometry() {
     for grouped in [false, true] {
         let mut h = Harness::new();
         let mut model = Model::default();
@@ -7721,14 +7728,13 @@ fn select_edge_reveals_router_inside_properties_for_loose_and_grouped_geometry()
         assert_eq!(h.app.tool, Tool::Select);
         assert!(h.app.inspector);
         assert_eq!(h.app.selected, BTreeSet::from([owner]));
-        text_position(&output, tr!("sidebar.properties"));
         text_position(&output, tr!("router.router"));
         assert_eq!(h.app.doc.model, before);
         assert!(h.app.doc.history.is_empty());
         let _ = h.ctx.run_test_ui(egui::RawInput::default(), |ui| {
             assert_eq!(
                 sidebar::restored_header_open(ui, "entity_info", false),
-                Some(true)
+                Some(false)
             );
             assert_eq!(
                 sidebar::restored_header_open(ui, "router", false),

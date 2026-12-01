@@ -1418,6 +1418,8 @@ pub(super) enum InspectorSection {
     TimeCostEstimates,
     Materials,
     History,
+    Appearance,
+    Router,
     // Legacy serialized section retained only to migrate saved layouts.
     Fasteners,
 }
@@ -1455,6 +1457,8 @@ pub(super) fn restore_order(
         InspectorSection::TimeCostEstimates,
         InspectorSection::Materials,
         InspectorSection::History,
+        InspectorSection::Appearance,
+        InspectorSection::Router,
     ] {
         if !order.contains(&section) {
             order.push(section);
@@ -1507,14 +1511,14 @@ mod preference_tests {
         // Select the new profile card through the UI, then save immediately
         // without any model edit or framework autosave.
         use crate::test_ui::ContextExt as _;
-        app.reveal_router_properties(&ctx);
+        app.reveal_router_section(&ctx);
         let input = |events| egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640., 1200.))),
             events,
             ..Default::default()
         };
-        let _ = ctx.run_test_ui(input(vec![]), |ui| app.router_properties(ui));
-        let output = ctx.run_test_ui(input(vec![]), |ui| app.router_properties(ui));
+        let _ = ctx.run_test_ui(input(vec![]), |ui| app.router_contents(ui));
+        let output = ctx.run_test_ui(input(vec![]), |ui| app.router_contents(ui));
         fn find_text(shape: &egui::Shape, label: &str) -> Option<Pos2> {
             match shape {
                 egui::Shape::Text(text) if text.galley.job.text == label => {
@@ -1553,7 +1557,7 @@ mod preference_tests {
                         modifiers: egui::Modifiers::NONE,
                     },
                 ]),
-                |ui| app.router_properties(ui),
+                |ui| app.router_contents(ui),
             );
         }
         assert_eq!(
@@ -1581,35 +1585,29 @@ mod preference_tests {
             benchup_core::router::Profile::None
         );
         let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-            inspector_section(ui, "Properties", "entity_info", true, |ui| {
-                app.router_properties(ui)
-            });
+            app.inspector_contents(ui, InspectorSide::Right);
         });
-        assert!(!app.current_inspector_preferences(&ctx).sections.get("router").copied().unwrap_or(false));
-        let edge = app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
-        app.selected.insert(edge);
-        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.router_properties(ui));
         assert!(!app.current_inspector_preferences(&ctx).sections["router"]);
         assert!(app.doc.model.routes.is_empty());
         assert!(!app.project.modified);
     }
 
     #[test]
-    fn nested_router_disclosure_restores_without_model_edits_or_reopening_on_startup() {
+    fn independent_inspector_disclosures_restore_without_model_edits_or_reopening_on_startup() {
         let legacy: InspectorPreferences = serde_json::from_str(r#"{"router":{"open":true}}"#).unwrap();
         assert_eq!(legacy.router, router::Preferences::default());
-        for (properties_open, router_open) in [(true, false), (true, true), (false, false)] {
+        for (properties_open, router_open) in [(true, false), (true, true), (false, false), (false, true)] {
             let ctx = egui::Context::default();
             let mut storage = SavedPreferences::default();
             let mut app = BenchUpApp::with_document(Document::default(), None, true);
             app.set_tool(Tool::Router);
-            app.reveal_router_properties(&ctx);
+            app.reveal_router_section(&ctx);
             set_section_open(&ctx, "entity_info", properties_open);
             set_section_open(&ctx, "router", router_open);
+            set_section_open(&ctx, "entity_appearance", !router_open);
             let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-                inspector_section(ui, "Properties", "entity_info", true, |ui| {
-                    app.router_properties(ui)
-                });
+                app.begin_inspector_layout(ui);
+                app.inspector_contents(ui, InspectorSide::Right);
             });
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(!app.project.modified);
@@ -1618,10 +1616,11 @@ mod preference_tests {
             let mut restored = BenchUpApp::with_document(Document::default(), None, true);
             restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
             // Rendering the normal inspector cannot force saved disclosures open.
-            restored.reveal_router_properties(&restored_ctx);
+            restored.reveal_router_section(&restored_ctx);
             let preferences = restored.current_inspector_preferences(&restored_ctx);
             assert_eq!(preferences.sections["entity_info"], properties_open);
             assert_eq!(preferences.sections["router"], router_open);
+            assert_eq!(preferences.sections["entity_appearance"], !router_open);
             assert_eq!(restored.tool, Tool::Router);
             assert!(!restored.project.modified);
         }
@@ -4694,12 +4693,13 @@ mod preference_tests {
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let restored = restore_order(Some(&storage));
         assert_eq!(&restored[..previous.len()], previous.as_slice());
-        assert_eq!(
-            restored[restored.len() - 3],
-            InspectorSection::TimeCostEstimates
-        );
-        assert_eq!(restored[restored.len() - 2], InspectorSection::Materials);
-        assert_eq!(restored.last(), Some(&InspectorSection::History));
+        assert_eq!(&restored[previous.len()..], &[
+            InspectorSection::TimeCostEstimates,
+            InspectorSection::Materials,
+            InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
+        ]);
     }
 
     #[test]
@@ -4722,6 +4722,8 @@ mod preference_tests {
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
         ];
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &original);
@@ -4815,13 +4817,14 @@ mod preference_tests {
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let restored = restore_order(Some(&storage));
         assert_eq!(&restored[..previous.len()], previous.as_slice());
-        assert_eq!(restored[previous.len()], InspectorSection::Units);
-        assert_eq!(
-            restored[restored.len() - 3],
-            InspectorSection::TimeCostEstimates
-        );
-        assert_eq!(restored[restored.len() - 2], InspectorSection::Materials);
-        assert_eq!(restored.last(), Some(&InspectorSection::History));
+        assert_eq!(&restored[previous.len()..], &[
+            InspectorSection::Units,
+            InspectorSection::TimeCostEstimates,
+            InspectorSection::Materials,
+            InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
+        ]);
     }
 
     #[test]
@@ -5071,6 +5074,8 @@ mod preference_tests {
                 InspectorSection::TimeCostEstimates,
                 InspectorSection::Materials,
                 InspectorSection::History,
+                InspectorSection::Appearance,
+                InspectorSection::Router,
             ]
         );
     }
@@ -5097,6 +5102,8 @@ mod preference_tests {
         expected.extend([
             InspectorSection::Materials,
             InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
             InspectorSection::Outliner,
         ]);
         assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
@@ -5298,7 +5305,7 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 10;
+    pub(super) const COUNT: usize = 12;
 
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::EntityInfo,
@@ -5311,6 +5318,8 @@ impl InspectorSection {
         Self::TimeCostEstimates,
         Self::Materials,
         Self::History,
+        Self::Appearance,
+        Self::Router,
     ];
 
     fn default_open(self) -> bool {
@@ -5328,6 +5337,8 @@ impl InspectorSection {
             Self::Units => tr!("sidebar.units"),
             Self::TimeCostEstimates => tr!("sidebar.time_cost_estimates"),
             Self::Materials => tr!("sidebar.materials"),
+            Self::Appearance => tr!("app.appearance"),
+            Self::Router => tr!("router.router"),
             Self::History => tr!("sidebar.history"),
             Self::Fasteners => tr!("sidebar.automatic_fasteners"),
         }
@@ -5345,6 +5356,8 @@ impl InspectorSection {
             Self::TimeCostEstimates => "time_cost_estimates",
             Self::Materials => "materials",
             Self::History => "history",
+            Self::Appearance => "entity_appearance",
+            Self::Router => "router",
             Self::Fasteners => "connections/fasteners",
         }
     }

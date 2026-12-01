@@ -36,9 +36,9 @@ In the Materials face style, parts with assigned wood stock show procedural grai
 
 ### Router tool
 
-Select an edge with Router, then choose a profile in Properties to apply it immediately. Shape edges with chamfer, bevel, roundover, cove, rabbet, groove, Roman ogee, and bead profiles. Adjust the profile dimensions, change it later, or choose None to remove routing while preserving the original stock. Lines drawn on a solid face can also define routing paths. Saved routes contribute their length and work time to project estimates.
+Select an edge with Router, then choose a profile in the Router section to apply it immediately. Shape edges with chamfer, bevel, roundover, cove, rabbet, groove, Roman ogee, and bead profiles. Adjust the profile dimensions, change it later, or choose None to remove routing while preserving the original stock. Lines drawn on a solid face can also define routing paths. Saved routes contribute their length and work time to project estimates.
 
-![Close-up of a routed bead along a board edge, with the Bead profile selected in Properties](assets/screenshots/router-tool.jpg)
+![Close-up of a routed bead along a board edge, with the Bead profile selected](assets/screenshots/router-tool.jpg)
 
 ### Plan materials and workshop work
 
