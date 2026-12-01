@@ -1,4 +1,12 @@
 {
+  "sketch.tool": "Sketch",
+  "sketch.instructions": "Choose wood stock and click two opposite corners. Then choose a side for the thickness.",
+  "sketch.thickness_status": "Move the pointer to choose the thickness direction, then click to create the board.",
+  "sketch.thickness_feedback": "Fixed thickness {thickness}. Move the pointer to choose a side, then click.",
+  "sketch.no_stock": "Add wood stock in Settings → Material to use Sketch.",
+  "sketch.exceeds_stock": "The rectangle exceeds the stock size. Maximum width {width} and length {length}.",
+  "sketch.create_failed": "The board could not be created in the current editing context.",
+  "sketch.draw_board": "Draw stock board",
   "sidebar.length_format": "Length format",
   "core.units.fractional": "Fractional",
   "core.units.decimal": "Decimal",

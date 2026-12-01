@@ -77,6 +77,7 @@ pub enum Tool {
     Select,
     Line,
     Rectangle,
+    Sketch,
     Image,
     Circle,
     Polygon,
@@ -138,6 +139,7 @@ impl Tool {
         Self::Text,
         Self::Image,
     ];
+    /// Tools offered by the Line flyout. Sketch has a standalone toolbar slot.
     pub const DRAWING: [Self; 6] = [
         Self::Line,
         Self::Rectangle,
@@ -146,11 +148,14 @@ impl Tool {
         Self::Arc,
         Self::Freehand,
     ];
-    pub fn is_drawing(self) -> bool {
-        self == Self::Image || Self::DRAWING.contains(&self)
+    pub fn is_rectangle(self) -> bool {
+        matches!(self, Self::Rectangle | Self::Image | Self::Sketch)
     }
-    pub const ADVANCED: [Self; 1] = [Self::FollowMe];
-    pub const ALL: [Self; 31] = [
+    pub fn is_drawing(self) -> bool {
+        matches!(self, Self::Image | Self::Sketch) || Self::DRAWING.contains(&self)
+    }
+    pub const ADVANCED: [Self; 3] = [Self::FollowMe, Self::Scale, Self::Offset];
+    pub const ALL: [Self; 32] = [
         Self::Select,
         Self::Line,
         Self::Rectangle,
@@ -182,22 +187,19 @@ impl Tool {
         Self::WoodGlue,
         Self::Router,
         Self::FollowMe,
+        Self::Sketch,
     ];
-    pub const RAIL: [Self; 15] = [
+    pub const RAIL: [Self; 11] = [
         Self::Select,
+        Self::Sketch,
         Self::Line,
         Self::Erase,
         Self::Orbit,
         Self::PushPull,
-        Self::Scale,
-        Self::Offset,
         Self::Move,
         Self::Rotate,
-        Self::Paint,
         Self::Dimensions,
         Self::Union,
-        Self::Router,
-        Self::WoodGlue,
         Self::FollowMe,
     ];
     pub fn label(self) -> &'static str {
@@ -205,6 +207,7 @@ impl Tool {
             Self::Select => tr!("tools.select"),
             Self::Line => tr!("tools.line"),
             Self::Rectangle => tr!("tools.rectangle"),
+            Self::Sketch => tr!("sketch.tool"),
             Self::Image => tr!("image_tools.image"),
             Self::Circle => tr!("tools.circle"),
             Self::Polygon => tr!("tools.polygon"),
@@ -240,6 +243,7 @@ impl Tool {
             Self::Select => "Space",
             Self::Line => "L",
             Self::Rectangle => "R",
+            Self::Sketch => "",
             Self::Image => "J",
             Self::Circle => "C",
             Self::Polygon => "G",
@@ -271,6 +275,7 @@ impl Tool {
                 tr!("tools.click_to_start_a_line_arrow_keys_lock")
             }
             Self::Rectangle => tr!("tools.click_two_opposite_corners_arrow_keys_lock_the"),
+            Self::Sketch => tr!("sketch.instructions"),
             Self::Image => tr!("tools.image_instructions"),
             Self::Circle => {
                 tr!("tools.click_the_center_then_a_point_on_the")

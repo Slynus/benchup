@@ -302,6 +302,7 @@ impl BenchUpApp {
             self.fastener_face_handles(ui, rect);
             self.joint_marker_handles(ui, rect);
         }
+        self.paint_sketch_feedback(ui, rect, view_bar);
         self.paint_shared_presence(ui, rect);
         self.paint_compass(ui, &response);
         self.paint_section_handles(ui, &response);
@@ -327,6 +328,7 @@ impl BenchUpApp {
         let id = match self.tool {
             Tool::Orbit => "orbit-origin-selector",
             Tool::Polygon => "polygon-options",
+            Tool::Sketch => "sketch-options",
             Tool::FollowMe => "follow-me-options",
             _ => return,
         };
@@ -339,6 +341,10 @@ impl BenchUpApp {
             tool_rect,
             egui::Id::unique(id),
             |ui, control_height| {
+                if self.tool == Tool::Sketch {
+                    self.sketch_stock_selector(ui, (rect.width() - 32.).clamp(100., 225.));
+                    return;
+                }
                 if self.tool == Tool::FollowMe {
                     self.follow_me_options(ui, control_height);
                     return;

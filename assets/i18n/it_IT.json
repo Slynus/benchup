@@ -1,4 +1,12 @@
 {
+  "sketch.tool": "Schizzo",
+  "sketch.instructions": "Scegli un pezzo di legno e fai clic su due angoli opposti. Poi scegli da quale lato applicare lo spessore.",
+  "sketch.thickness_status": "Sposta il puntatore per scegliere la direzione dello spessore, poi fai clic per creare la tavola.",
+  "sketch.thickness_feedback": "Spessore fisso di {thickness}. Sposta il puntatore per scegliere un lato, poi fai clic.",
+  "sketch.no_stock": "Aggiungi del legno in Impostazioni → Materiale per usare Schizzo.",
+  "sketch.exceeds_stock": "Il rettangolo supera le dimensioni del pezzo di legno. Larghezza massima {width} e lunghezza massima {length}.",
+  "sketch.create_failed": "Impossibile creare la tavola nel contesto di modifica corrente.",
+  "sketch.draw_board": "Disegna tavola di legno",
   "sidebar.length_format": "Formato lunghezza",
   "core.units.fractional": "Frazionario",
   "core.units.decimal": "Decimale",

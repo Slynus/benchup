@@ -386,7 +386,7 @@ impl BenchUpApp {
     pub(super) fn precision_available(&self) -> bool {
         self.measurement_precision_available()
             || (self.tool == Tool::Line && self.line_start.is_some())
-            || self.drawing.is_some()
+            || (self.drawing.is_some() && self.sketch_thickness().is_none())
             || self.modeling.as_ref().is_some_and(|edit| {
                 self.tool != Tool::Rotate
                     || edit
@@ -418,7 +418,7 @@ impl BenchUpApp {
         let origin = drawing.origin;
         let delta = self.snap.map_or(DVec3::ZERO, |snap| snap.point - origin);
         match self.tool {
-            Tool::Rectangle | Tool::Image => {
+            tool if tool.is_rectangle() => {
                 // Either side may be left empty (Tab-separated floating inputs)
                 // to keep the size under the cursor.
                 let (width, height) = self

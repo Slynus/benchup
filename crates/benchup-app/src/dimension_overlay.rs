@@ -50,7 +50,7 @@ impl BenchUpApp {
             Tool::Offset => tr!("app.offset"),
             Tool::Move if self.last_move_copy.is_some() => tr!("app.copies"),
             Tool::Move => tr!("app.distance"),
-            Tool::Rectangle | Tool::Image => tr!("app.width_height"),
+            tool if tool.is_rectangle() => tr!("app.width_height"),
             Tool::Circle | Tool::Polygon => tr!("app.radius"),
             Tool::Arc
                 if self
@@ -67,7 +67,7 @@ impl BenchUpApp {
 
     /// A rectangle is being drawn, so input is split into width and height.
     pub(super) fn rect_fields_active(&self) -> bool {
-        self.drawing.is_some() && matches!(self.tool, Tool::Rectangle | Tool::Image)
+        self.drawing.is_some() && self.tool.is_rectangle() && self.sketch_thickness().is_none()
     }
 
     fn rect_parts(&self) -> (String, String) {

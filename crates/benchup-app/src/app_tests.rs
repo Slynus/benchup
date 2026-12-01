@@ -510,6 +510,8 @@ struct Harness {
 
 #[path = "arc_tool_tests.rs"]
 mod arc_tool_tests;
+#[path = "sketch_tool_tests.rs"]
+mod sketch_tool_tests;
 impl Harness {
     fn new() -> Self {
         let ctx = egui::Context::default();
@@ -1123,6 +1125,7 @@ fn tool_rail_flyouts_open_on_hover_without_changing_the_tool() {
         ("Line", Tool::Rectangle),
         ("Dimensions", Tool::TapeMeasure),
         ("Union", Tool::Intersect),
+        ("Advanced", Tool::Scale),
     ] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         let rail = text_position(&output, label);
@@ -1220,17 +1223,16 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let labels = [
         "Select",
+        "Sketch",
         "Line",
         "Erase",
         "Orbit",
         "Push/Pull",
-        "Scale",
-        "Offset",
         "Move",
-        "Paint",
+        "Rotate",
         "Dimensions",
         "Union",
-        "Wood",
+        "Advanced",
     ];
     let positions: Vec<_> = labels
         .iter()
@@ -1296,10 +1298,10 @@ fn floating_toolbar_fits_the_viewport_and_scrolls_without_zooming_the_model() {
     assert_eq!(h.app.doc.camera, camera);
     assert_eq!(h.app.tool, Tool::Select);
     let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
-    let button = text_position(&output, Tool::WoodGlue.label());
+    let button = text_position(&output, tr!("follow_me.advanced_tools"));
     assert!(rail.contains(button));
     h.click(button);
-    assert_eq!(h.app.tool, Tool::WoodGlue);
+    assert_eq!(h.app.tool, Tool::FollowMe);
     assert!(h.app.doc.history.is_empty());
 }
 
@@ -1704,7 +1706,7 @@ fn drawing_modifier_orbits_without_mouse_buttons_and_preserves_pending_points() 
         egui::Modifiers::MAC_CMD,
         egui::Modifiers::COMMAND,
     ] {
-        for tool in Tool::DRAWING {
+        for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
             let mut h = Harness::new();
             h.app.set_tool(tool);
             let start = h.at(DVec3::ZERO);
@@ -7530,12 +7532,8 @@ fn wood_glue_pointer_clicks_and_automatic_selection_record_one_edit_each() {
     let (a, face) = board(&mut h.app.doc.model, 0.);
     let (b, contact_face) = board(&mut h.app.doc.model, 0.5);
     h.app.doc.camera = Camera::default();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    let button = text_position(&output, Tool::WoodGlue.label());
-    assert!(h.app.tool_rail_rect(h.app.viewport).unwrap().contains(button));
-    h.click(button);
-    assert_eq!(h.app.tool, Tool::WoodGlue);
-    assert!(!egui::Popup::is_any_open(&h.ctx));
+    h.app.set_tool(Tool::WoodGlue);
+    h.frame(vec![], egui::Modifiers::NONE);
     let pos = h.at(DVec3::new(0.25, 0.5, 0.));
     let initial = h.app.doc.history.position();
     h.click(pos);
@@ -7579,7 +7577,7 @@ fn wood_glue_pointer_clicks_and_automatic_selection_record_one_edit_each() {
 }
 
 #[test]
-fn router_rail_tool_routes_clicked_edges_and_reopens_existing_cuts() {
+fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
     for grouped in [false, true] {
         let mut h = Harness::new();
         let mut model = Model::default();
@@ -7618,14 +7616,10 @@ fn router_rail_tool_routes_clicked_edges_and_reopens_existing_cuts() {
             distance: 3.,
             ..Default::default()
         };
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        let button = text_position(&output, Tool::Router.label());
-        assert!(h.app.tool_rail_rect(h.app.viewport).unwrap().contains(button));
-        h.click(button);
-        assert!(!egui::Popup::is_any_open(&h.ctx));
-        assert_eq!(h.app.tool, Tool::Router);
-        let properties = h.frame(vec![], egui::Modifiers::NONE);
-        text_position(&properties, tr!("sidebar.properties"));
+        h.app.set_tool(Tool::Router);
+        h.frame(vec![], egui::Modifiers::NONE);
+        let inspector = h.frame(vec![], egui::Modifiers::NONE);
+        text_position(&inspector, tr!("sidebar.properties"));
         let initial = h.app.doc.history.position();
         let pos = h.at(edge_midpoints[0]);
         h.frame(vec![egui::Event::PointerMoved(pos)], egui::Modifiers::NONE);

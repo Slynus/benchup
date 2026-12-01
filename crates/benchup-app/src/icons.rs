@@ -304,6 +304,15 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                 egui::StrokeKind::Inside,
             );
         }
+        Tool::Sketch => {
+            let top = [xy(-1., 0.05), xy(0.2, 0.05), xy(1., -0.7), xy(-0.2, -0.7)];
+            p.add(egui::Shape::convex_polygon(top.to_vec(), face, stroke));
+            p.add(egui::Shape::line(
+                vec![top[0], xy(-1., 0.62), xy(0.2, 0.62), xy(1., -0.13), top[2]],
+                stroke,
+            ));
+            p.line_segment([top[1], xy(0.2, 0.62)], stroke);
+        }
         Tool::Image => {
             p.rect_filled(Rect::from_two_pos(xy(-1., -0.8), xy(1., 0.8)), 0, face);
             p.rect_stroke(Rect::from_two_pos(xy(-1., -0.8), xy(1., 0.8)), 0, stroke, egui::StrokeKind::Inside);

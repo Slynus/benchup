@@ -92,6 +92,8 @@ mod precision;
 mod projects;
 #[path = "drawing_groups.rs"]
 mod drawing_groups;
+#[path = "sketch_tool.rs"]
+mod sketch_tool;
 #[path = "joinery.rs"]
 mod joinery;
 #[path = "router.rs"]
@@ -336,6 +338,7 @@ struct Drawing {
     v: DVec3,
     points: Vec<DVec3>,
     arc_end: Option<DVec3>,
+    sketch: Option<sketch_tool::ThicknessChoice>,
 }
 
 impl Drawing {
@@ -441,6 +444,7 @@ pub struct BenchUpApp {
     tool_rail_separators: Vec<usize>,
     measurement_tool: Tool,
     solid_tool: Tool,
+    advanced_tool: Tool,
     solid_first: Option<u64>,
     follow_me: follow_me::State,
     solid_volume_cache: solid_tools::VolumeCache,
@@ -518,6 +522,7 @@ pub struct BenchUpApp {
     router_rates: time_estimates::RouterRates,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
+    sketch_stock_id: Option<benchup_core::MaterialId>,
     wood_type_filters: std::collections::BTreeMap<String, String>,
     estimate_cache: time_estimates::EstimateCache,
     inspector_order: [sidebar::InspectorSection; sidebar::InspectorSection::COUNT],
@@ -653,6 +658,7 @@ impl BenchUpApp {
             tool_rail_separators: tool_rail::DEFAULT_SEPARATORS.to_vec(),
             measurement_tool: Tool::Dimensions,
             solid_tool: Tool::Union,
+            advanced_tool: Tool::FollowMe,
             solid_first: None,
             follow_me: Default::default(),
             solid_volume_cache: Default::default(),
@@ -725,6 +731,7 @@ impl BenchUpApp {
             router_rates: Default::default(),
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
+            sketch_stock_id: None,
             wood_type_filters: Default::default(),
             estimate_cache: Default::default(),
             inspector_order: sidebar::InspectorSection::ALL,
@@ -865,6 +872,9 @@ impl BenchUpApp {
         }
         if Tool::MEASUREMENT_MENU.contains(&tool) {
             self.measurement_tool = tool;
+        }
+        if Tool::ADVANCED.contains(&tool) {
+            self.advanced_tool = tool;
         }
         self.drawing = None;
         if tool == Tool::Paint {
@@ -1262,6 +1272,9 @@ impl BenchUpApp {
         }
     }
     fn begin_drawing(&mut self, pos: Pos2) {
+        if self.tool == Tool::Sketch && self.sketch_stock().is_none() {
+            return;
+        }
         self.update_pointer(pos);
         let Some(snap) = self.snap else { return };
         let ray = self
@@ -1288,12 +1301,16 @@ impl BenchUpApp {
             v: normal.cross(u),
             points: vec![snap.point],
             arc_end: None,
+            sketch: None,
         };
         drawing.set_lock(self.shape_lock());
         self.drawing = Some(drawing);
         self.update_pointer(pos);
     }
     fn set_axis_lock(&mut self, lock: Option<Axis>, ctx: &egui::Context) {
+        if self.sketch_thickness().is_some() {
+            return;
+        }
         self.lock = lock;
         self.second_lock = None;
         self.refresh_axis_lock(ctx);
@@ -1332,6 +1349,9 @@ impl BenchUpApp {
     }
 
     fn toggle_axis_lock(&mut self, axis: Axis, ctx: &egui::Context) {
+        if self.sketch_thickness().is_some() {
+            return;
+        }
         let previous = (self.lock, self.second_lock);
         if self.lock == Some(axis) {
             self.lock = self.second_lock.take();
@@ -1474,7 +1494,7 @@ impl BenchUpApp {
         let origin = drawing.origin;
         let delta = snap.point - origin;
         match self.tool {
-            Tool::Rectangle | Tool::Image => {
+            tool if tool.is_rectangle() => {
                 let a = drawing.u * delta.dot(drawing.u);
                 let b = drawing.v * delta.dot(drawing.v);
                 vec![origin, origin + a, origin + a + b, origin + b, origin]
@@ -1521,13 +1541,18 @@ impl BenchUpApp {
         }
     }
     fn commit_drawing(&mut self, ctx: &egui::Context) {
-        if self.tool != Tool::Freehand {
-            if let Some(pos) = ctx
-                .input(|i| i.pointer.hover_pos())
-                .filter(|p| self.viewport.contains(*p))
-            {
-                self.update_pointer(pos);
-            }
+        let pointer = ctx.input(|i| i.pointer.hover_pos())
+            .filter(|pos| self.viewport.contains(*pos));
+        self.commit_drawing_at(ctx, pointer);
+    }
+
+    fn commit_drawing_at(&mut self, ctx: &egui::Context, pointer: Option<Pos2>) {
+        if self.tool != Tool::Freehand && let Some(pos) = pointer {
+            self.update_pointer(pos);
+        }
+        if let Some(choice) = self.sketch_thickness() {
+            self.commit_sketch(choice, ctx);
+            return;
         }
         if self.tool == Tool::Arc
             && self.drawing.as_ref().is_some_and(|drawing| drawing.arc_end.is_none())
@@ -1542,7 +1567,10 @@ impl BenchUpApp {
                 return;
             }
         };
-        let flat_rectangle = matches!(self.tool, Tool::Rectangle | Tool::Image)
+        if self.tool == Tool::Sketch && points.len() >= 4 && self.sketch_fit(&points).is_err() {
+            return; // The live viewport warning stays visible while the user resizes.
+        }
+        let flat_rectangle = self.tool.is_rectangle()
             && self.length_input.trim().is_empty()
             && points.windows(2).any(|pair| {
                 self.doc
@@ -1559,6 +1587,10 @@ impl BenchUpApp {
             } else {
                 self.say(ctx, tr!("app.move_the_pointer_to_give_the_shape_some"));
             }
+            return;
+        }
+        if self.tool == Tool::Sketch {
+            self.begin_sketch_thickness(&points, pointer);
             return;
         }
         if self.tool == Tool::Image {
@@ -3721,7 +3753,9 @@ impl BenchUpApp {
             tr!("grain_direction.click_to_confirm")
         } else if self.tool == Tool::Line && self.line_start.is_some() {
             tr!("app.click_to_finish_type_length_enter_esc_to")
-        } else if self.drawing.is_some() && matches!(self.tool, Tool::Rectangle | Tool::Image) {
+        } else if self.sketch_thickness().is_some() {
+            tr!("sketch.thickness_status")
+        } else if self.drawing.is_some() && self.tool.is_rectangle() {
             tr!("app.click_the_opposite_corner_type_width_height_5m")
         } else if self.drawing.is_some()
             && matches!(self.tool, Tool::Circle | Tool::Polygon)
@@ -3765,7 +3799,7 @@ impl BenchUpApp {
             return;
         }
 
-        let rectangular = matches!(self.tool, Tool::Rectangle | Tool::Image);
+        let rectangular = self.tool.is_rectangle();
         let hint = if self.measurement_precision_available() {
             self.measurement_value().unwrap_or_default()
         } else if let Some(edit) = &self.modeling {
@@ -4708,6 +4742,9 @@ impl BenchUpApp {
                 .or_else(|| self.selection_anchor_snap(pos));
             return;
         }
+        if self.update_sketch_thickness(pos) {
+            return;
+        }
         let local = dv(pos - self.viewport.min);
         let size = dv(self.viewport.size());
         if self.tool == Tool::Scale && self.paste_preview.is_none()
@@ -5280,7 +5317,7 @@ impl BenchUpApp {
                                     if started { self.begin_drawing(pos); }
                                     GestureKind::Image { started }
                                 }
-                                Tool::Rectangle | Tool::Circle | Tool::Polygon | Tool::Arc => {
+                                Tool::Rectangle | Tool::Sketch | Tool::Circle | Tool::Polygon | Tool::Arc => {
                                     GestureKind::Shape
                                 }
                                 Tool::Freehand => {
@@ -5497,9 +5534,8 @@ impl BenchUpApp {
                                 if self.viewport.contains(pos)
                                     && gesture.start.distance(pos) < 5. =>
                             {
-                                self.update_pointer(pos);
                                 if self.drawing.is_some() {
-                                    self.commit_drawing(ctx);
+                                    self.commit_drawing_at(ctx, Some(pos));
                                 } else {
                                     self.begin_drawing(pos);
                                 }
@@ -5631,7 +5667,7 @@ impl BenchUpApp {
             Tool::Orbit
         } else {
             match self.tool {
-                Tool::Rectangle | Tool::Circle | Tool::Polygon | Tool::Arc => Tool::Line,
+                Tool::Rectangle | Tool::Sketch | Tool::Circle | Tool::Polygon | Tool::Arc => Tool::Line,
                 tool => tool,
             }
         };
@@ -5761,6 +5797,10 @@ impl BenchUpApp {
         if self.tool == Tool::Image && self.images.preferences.offset != DVec3::ZERO
             && let Some(drawing) = &self.drawing {
             mesh.world_line(camera, drawing.origin, drawing.origin + self.images.preferences.offset, 1.2, ACCENT);
+        }
+        if self.tool == Tool::Sketch {
+            self.add_sketch_preview(mesh);
+            return;
         }
         for pair in self.drawing_points().windows(2) {
             mesh.world_line(
@@ -6991,7 +7031,7 @@ impl BenchUpApp {
         }
     }
     fn drawing_lock_buttons(&mut self, ui: &mut egui::Ui) {
-        let enabled = self.tool.is_drawing()
+        let enabled = (self.tool.is_drawing() && self.sketch_thickness().is_none())
             || self.tool == Tool::GrainDirection
             || matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::PushPull | Tool::Offset)
             || self.tool.is_measuring();

@@ -84,10 +84,11 @@ fn zero_duration_selection_snaps_and_nested_tools_share_their_slot() {
     let drawing = frame(&ctx, &mut app, 0.02);
     app.set_tool(Tool::Circle);
     assert_eq!(frame(&ctx, &mut app, 0.03), drawing);
-    app.set_tool(Tool::Router);
-    let wood = frame(&ctx, &mut app, 0.04);
-    app.set_tool(Tool::WoodGlue);
-    assert!(frame(&ctx, &mut app, 0.05).left() > wood.left());
+    app.set_tool(Tool::Scale);
+    let advanced = frame(&ctx, &mut app, 0.04);
+    assert!(advanced.left() > drawing.left());
+    app.set_tool(Tool::Offset);
+    assert_eq!(frame(&ctx, &mut app, 0.05), advanced);
 }
 
 #[test]

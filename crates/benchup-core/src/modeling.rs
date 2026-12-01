@@ -634,6 +634,18 @@ impl Model {
         }
     }
 
+    /// Build an isolated solid from the four ordered corners of a rectangle
+    /// and a perpendicular displacement. Construct the known base directly so
+    /// small stock can form a face without the freehand loop area threshold.
+    pub fn solid_from_rectangle(corners: [DVec3; 4], delta: DVec3) -> Result<Self, &'static str> {
+        let mut model = Self::default();
+        let base = corners.map(|corner| model.raw_vertex(corner));
+        let face = model.raw_face(base.into(), Vec::new(), None);
+        model.validate()?;
+        model.push_pull_along(face, delta)?;
+        Ok(model)
+    }
+
     /// Extrude a planar face, including its hole walls. Keep a base only when the
     /// face is not joined to a coplanar surface, so inset regions open into recesses.
     pub fn push_pull(&mut self, face_id: u64, distance: f64) -> Result<u64, &'static str> {

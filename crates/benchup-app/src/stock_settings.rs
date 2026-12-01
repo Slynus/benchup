@@ -34,7 +34,7 @@ impl WoodType {
         Self::Other,
     ];
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Unspecified => tr!("stock_settings.unspecified"),
             Self::SolidWood => tr!("stock_settings.solid_wood"),

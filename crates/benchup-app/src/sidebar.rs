@@ -74,7 +74,12 @@ pub(super) struct InspectorPreferences {
     orbit_origin: OrbitOrigin,
     tool_rail_order: Vec<Tool>,
     tool_rail_order_revision: u32,
-    tool_rail_separators: Vec<usize>,
+    #[serde(
+        default,
+        with = "rail_separator_slots",
+        skip_serializing_if = "Option::is_none"
+    )]
+    tool_rail_separators: Option<Vec<usize>>,
     snapping: Option<SnappingPreferences>,
     cutting_plan: CuttingPlanPreferences,
     time_estimates: time_estimates::Settings,
@@ -82,6 +87,7 @@ pub(super) struct InspectorPreferences {
     router_rates: time_estimates::RouterRates,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
+    sketch_stock_id: Option<benchup_core::MaterialId>,
     wood_type_filters: std::collections::BTreeMap<String, String>,
     last_seen_release_notes: Option<String>,
     display: Option<DisplaySettings>,
@@ -96,6 +102,24 @@ pub(super) struct InspectorPreferences {
     modal_sizes: std::collections::BTreeMap<String, [f32; 2]>,
     agent_setup_tab: agent_link::SetupTab,
     main_section: MainSection,
+}
+
+// Keep the saved list format while distinguishing an omitted field from an empty list.
+mod rail_separator_slots {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        slots: &Option<Vec<usize>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        slots.as_deref().unwrap_or_default().serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Vec<usize>>, D::Error> {
+        Vec::deserialize(deserializer).map(Some)
+    }
 }
 
 impl Default for InspectorPreferences {
@@ -124,7 +148,7 @@ impl Default for InspectorPreferences {
             orbit_origin: OrbitOrigin::default(),
             tool_rail_order: Tool::RAIL.to_vec(),
             tool_rail_order_revision: 0,
-            tool_rail_separators: tool_rail::DEFAULT_SEPARATORS.to_vec(),
+            tool_rail_separators: None,
             snapping: None,
             cutting_plan: CuttingPlanPreferences::default(),
             time_estimates: Default::default(),
@@ -132,6 +156,7 @@ impl Default for InspectorPreferences {
             router_rates: Default::default(),
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
+            sketch_stock_id: None,
             wood_type_filters: Default::default(),
             last_seen_release_notes: None,
             display: None,
@@ -159,6 +184,7 @@ struct ToolPreferences {
     drawing: Tool,
     measurement: Tool,
     solid: Tool,
+    advanced: Tool,
     polygon_sides: usize,
     push_pull_new_faces: bool,
     move_copy: bool,
@@ -280,10 +306,10 @@ mod guide_preference_tests {
     #[test]
     fn tool_rail_separators_default_and_restore_without_model_edits() {
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
-        assert_eq!(legacy.tool_rail_separators, tool_rail::DEFAULT_SEPARATORS);
+        assert!(legacy.tool_rail_separators.is_none());
         let legacy_with_width: InspectorPreferences =
             serde_json::from_str(r#"{"tool_rail_width":148,"tool_rail_separators":[]}"#).unwrap();
-        assert!(legacy_with_width.tool_rail_separators.is_empty());
+        assert_eq!(legacy_with_width.tool_rail_separators, Some(Vec::new()));
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let mut storage = Storage::default();
@@ -337,7 +363,7 @@ mod guide_preference_tests {
         let ctx = egui::Context::default();
         let mut storage = Storage::default();
         let preferences = InspectorPreferences {
-            tool_rail_separators: vec![Tool::RAIL.len() + 1, 2, 0, 2, usize::MAX],
+            tool_rail_separators: Some(vec![Tool::RAIL.len() + 1, 2, 0, 2, usize::MAX]),
             ..Default::default()
         };
         eframe::set_value(&mut storage, PREFERENCE_KEY, &preferences);
@@ -373,6 +399,50 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn scale_and_offset_move_into_the_saved_advanced_slot() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let legacy = InspectorPreferences {
+            tool_rail_order: vec![
+                Tool::Offset, Tool::Move, Tool::FollowMe, Tool::Scale, Tool::Select,
+            ],
+            tool_rail_order_revision: 2,
+            tool_rail_separators: Some(vec![1, 3, 4, 5]),
+            tools: ToolPreferences { active: Tool::Scale, ..Default::default() },
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(
+            &app.tool_rail_order[..3],
+            &[Tool::Move, Tool::FollowMe, Tool::Select]
+        );
+        assert!(!app.tool_rail_order.contains(&Tool::Scale));
+        assert!(!app.tool_rail_order.contains(&Tool::Offset));
+        assert_eq!(app.tool_rail_separators, vec![0, 2, 4]);
+        assert_eq!(app.tool, Tool::Scale);
+        assert_eq!(app.advanced_tool, Tool::Scale);
+
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        for tool in [Tool::Offset, Tool::Scale] {
+            storage.flushed = false;
+            app.set_tool(tool);
+            app.set_tool(Tool::Select);
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.doc.history.is_empty());
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.tool, Tool::Select);
+            assert_eq!(restored.advanced_tool, tool);
+            assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+            assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+        }
+    }
+
+    #[test]
     fn tool_rail_order_defaults_normalizes_and_persists_without_model_edits() {
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.tool_rail_order, Tool::RAIL.to_vec());
@@ -397,64 +467,50 @@ mod guide_preference_tests {
     }
 
     #[test]
-    fn wood_tools_move_to_bottom_once_and_remain_reorderable() {
+    fn hiding_paint_and_wood_tools_preserves_saved_order_and_separators() {
         let ctx = egui::Context::default();
-        let mut storage = Storage::default();
-        let mut legacy = InspectorPreferences::default();
-        legacy.tool_rail_order = Tool::RAIL.iter().rev().copied().collect();
-        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
-        let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        app.restore_inspector_preferences(&ctx, Some(&storage));
-        assert_eq!(&app.tool_rail_order[app.tool_rail_order.len() - 3..], &[Tool::Router, Tool::WoodGlue, Tool::FollowMe]);
-        app.reorder_rail_tool(Tool::Router, 0);
-        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
-        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
-        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
-        assert_eq!(restored.tool_rail_order[0], Tool::Router);
-        assert!(!restored.project.modified);
-    }
-
-    #[test]
-    fn separate_wood_slots_preserve_their_saved_positions() {
-        for saved in [
-            vec![Tool::WoodGlue, Tool::Move, Tool::Router, Tool::Select],
-            vec![Tool::Router, Tool::Move, Tool::WoodGlue, Tool::Select],
+        for (order, separators) in [
+            // Older layouts used Router as the shared Wood slot.
+            (
+                vec![Tool::Move, Tool::Router, Tool::Select, Tool::FollowMe],
+                vec![1, 2, 4],
+            ),
+            (
+                vec![
+                    Tool::Move, Tool::WoodGlue, Tool::Paint, Tool::Select,
+                    Tool::Router, Tool::FollowMe,
+                ],
+                vec![1, 3, 6],
+            ),
         ] {
-            let normalized = normalized_tool_rail_order(&saved);
-            assert_eq!(&normalized[..saved.len()], saved.as_slice());
-            assert_eq!(normalized.len(), Tool::RAIL.len());
-        }
-    }
+            let mut storage = Storage::default();
+            let preferences = InspectorPreferences {
+                tool_rail_order: order,
+                tool_rail_order_revision: 2,
+                tool_rail_separators: Some(separators),
+                ..Default::default()
+            };
+            eframe::set_value(&mut storage, PREFERENCE_KEY, &preferences);
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&ctx, Some(&storage));
+            assert_eq!(
+                &app.tool_rail_order[..4],
+                &[Tool::Move, Tool::Select, Tool::Sketch, Tool::FollowMe]
+            );
+            for tool in [Tool::Paint, Tool::WoodGlue, Tool::Router] {
+                assert!(!app.tool_rail_order.contains(&tool));
+            }
+            assert_eq!(app.tool_rail_separators, vec![1, 4]);
 
-    #[test]
-    fn grouped_wood_preferences_expand_in_place_and_save_without_model_edits() {
-        let ctx = egui::Context::default();
-        let mut storage = Storage::default();
-        let grouped = InspectorPreferences {
-            tool_rail_order: vec![Tool::Move, Tool::Router, Tool::Select, Tool::FollowMe],
-            tool_rail_separators: vec![1, 2, 4],
-            tool_rail_order_revision: 2,
-            ..Default::default()
-        };
-        // The removed group choice remains accepted as an unknown legacy field.
-        let mut legacy = serde_json::to_value(&grouped).unwrap();
-        legacy["tools"]["wood"] = serde_json::json!("wood_glue");
-        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
-        let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        app.restore_inspector_preferences(&ctx, Some(&storage));
-        assert_eq!(&app.tool_rail_order[..5], &[Tool::Move, Tool::Router, Tool::WoodGlue, Tool::Select, Tool::FollowMe]);
-        assert_eq!(app.tool_rail_separators, vec![1, 3, 5]);
-        app.reorder_rail_tool(Tool::WoodGlue, 0);
-        app.set_tool(Tool::WoodGlue);
-        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
-        assert!(storage.flushed);
-        assert!(!app.project.modified);
-        assert!(app.dirty_since.is_none());
-        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
-        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
-        assert_eq!(restored.tool, Tool::WoodGlue);
-        assert_eq!(restored.tool_rail_order, app.tool_rail_order);
-        assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+            app.reorder_rail_tool(Tool::FollowMe, 0);
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+            assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+        }
     }
 
     #[test]
@@ -494,6 +550,36 @@ mod guide_preference_tests {
         restored.replace_project(Document::default(), None, &restored_ctx);
         assert_eq!(restored.images.preferences, app.images.preferences);
         assert!(restored.doc.model.reference_images.is_empty());
+    }
+
+    #[test]
+    fn sketch_migrates_out_of_line_and_remembers_its_own_position() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let legacy = InspectorPreferences {
+            tool_rail_order: vec![Tool::Orbit, Tool::Select, Tool::Line],
+            tool_rail_order_revision: 2,
+            tool_rail_separators: Some(vec![2]),
+            tools: ToolPreferences { active: Tool::Sketch, drawing: Tool::Sketch, ..Default::default() },
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(app.tool, Tool::Sketch);
+        assert_eq!(app.drawing_tool, Tool::Line);
+        assert_eq!(&app.tool_rail_order[..4], &[Tool::Orbit, Tool::Select, Tool::Sketch, Tool::Line]);
+        assert_eq!(app.tool_rail_separators, vec![3]);
+
+        app.reorder_rail_tool(Tool::Sketch, 0);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.tool_rail_order[0], Tool::Sketch);
+        assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+        assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
     }
 
     #[test]
@@ -677,6 +763,7 @@ impl Default for ToolPreferences {
             drawing: Tool::Line,
             measurement: Tool::Dimensions,
             solid: Tool::Union,
+            advanced: Tool::FollowMe,
             polygon_sides: 6,
             push_pull_new_faces: false,
             move_copy: false,
@@ -695,6 +782,7 @@ impl ToolPreferences {
             drawing: app.drawing_tool,
             measurement: app.measurement_tool,
             solid: app.solid_tool,
+            advanced: app.advanced_tool,
             polygon_sides: app.polygon_sides,
             push_pull_new_faces: app.push_pull_new_faces,
             move_copy: app.move_copy,
@@ -724,6 +812,11 @@ impl ToolPreferences {
             self.solid
         } else {
             defaults.solid
+        };
+        app.advanced_tool = if Tool::ADVANCED.contains(&self.advanced) {
+            self.advanced
+        } else {
+            defaults.advanced
         };
         app.polygon_sides = self.polygon_sides.clamp(3, 64);
         // This resets transient state without executing the tool (solid tools
@@ -1030,27 +1123,45 @@ impl BenchUpApp {
         self.general_settings.normalize();
         benchup_core::i18n::set_language(&self.general_settings.language);
         preferences.tools.restore(self);
+        self.sketch_stock_id = preferences.sketch_stock_id;
         self.orbit_origin = preferences.orbit_origin;
         self.follow_me.preferences = follow_me::Preferences {
             roll: if preferences.follow_me.roll.is_finite() { preferences.follow_me.roll.clamp(-180., 180.) } else { 0. },
             reverse: preferences.follow_me.reverse,
         };
-        self.tool_rail_order = normalized_tool_rail_order(&preferences.tool_rail_order);
-        // Expanding a saved Wood group inserts Glue after Router. Keep any
-        // separator after the group after both of its now-independent tools.
-        let inserted_glue = (preferences.tool_rail_order.contains(&Tool::Router)
-            && !preferences.tool_rail_order.contains(&Tool::WoodGlue))
-            .then(|| self.tool_rail_order.iter().position(|tool| *tool == Tool::WoodGlue).unwrap());
-        self.tool_rail_separators = preferences.tool_rail_separators.iter().copied()
-            .map(|slot| slot + usize::from(inserted_glue.is_some_and(|index| slot >= index)))
-            .filter(|&slot| slot <= self.tool_rail_order.len()).collect();
+        let mut order = preferences.tool_rail_order.clone();
+        let mut separators = preferences.tool_rail_separators.clone();
+        if !order.contains(&Tool::Sketch)
+            && let Some(index) = order.iter().position(|&tool| tool == Tool::Select)
+        {
+            order.insert(index + 1, Tool::Sketch);
+            if let Some(boundaries) = &mut separators {
+                for boundary in boundaries {
+                    if *boundary > index {
+                        *boundary = boundary.saturating_add(1);
+                    }
+                }
+            }
+        }
+        self.tool_rail_order = normalized_tool_rail_order(&order);
+        // Removing standalone slots shifts each saved boundary past them.
+        let removed_slots: Vec<_> = order
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tool)| (!Tool::RAIL.contains(tool)).then_some(index))
+            .collect();
+        self.tool_rail_separators = match &separators {
+            Some(saved) => saved
+                .iter()
+                .copied()
+                .map(|slot| slot - removed_slots.iter().filter(|&&index| index < slot).count())
+                .filter(|&slot| slot <= self.tool_rail_order.len())
+                .collect(),
+            None => tool_rail::DEFAULT_SEPARATORS.to_vec(),
+        };
         self.tool_rail_separators.sort_unstable();
         self.tool_rail_separators.dedup();
-        // Apply the new bottom placement once, preserving subsequent user reordering.
-        if preferences.tool_rail_order_revision < 1 {
-            self.tool_rail_order.retain(|tool| !matches!(tool, Tool::Router | Tool::WoodGlue));
-            self.tool_rail_order.extend([Tool::Router, Tool::WoodGlue]);
-        }
+        // Keep the Advanced slot at the end of layouts saved before it was added.
         if preferences.tool_rail_order_revision < 2 {
             self.tool_rail_order.retain(|tool| *tool != Tool::FollowMe);
             self.tool_rail_order.push(Tool::FollowMe);
@@ -1197,8 +1308,8 @@ impl BenchUpApp {
             tools: ToolPreferences::capture(self),
             orbit_origin: self.orbit_origin,
             tool_rail_order: self.tool_rail_order.clone(),
-            tool_rail_order_revision: 2,
-            tool_rail_separators: self.tool_rail_separators.clone(),
+            tool_rail_order_revision: 3,
+            tool_rail_separators: Some(self.tool_rail_separators.clone()),
             snapping: Some(SnappingPreferences {
                 geometry: true,
                 edges: self.doc.snap_to_geometry && self.snap_to_edge,
@@ -1219,6 +1330,7 @@ impl BenchUpApp {
             router_rates: self.router_rates,
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
+            sketch_stock_id: self.sketch_stock_id,
             wood_type_filters: self.wood_type_filters.clone(),
             last_seen_release_notes: self.release_notes.last_seen_version.clone(),
             display: Some(self.doc.display.clone()),
@@ -2483,6 +2595,36 @@ mod preference_tests {
     }
 
     #[test]
+    fn sketch_stock_choice_persists_without_a_model_edit() {
+        let defaults: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.sketch_stock_id, None);
+
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.general_settings.stock.wood = vec![stock_settings::Stock::default(), stock_settings::Stock::default()];
+        let first = app.general_settings.stock.wood[0].id;
+        let chosen = app.general_settings.stock.wood[1].id;
+        app.set_tool(Tool::Sketch);
+        assert_eq!(app.sketch_stock().unwrap().id, first);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+
+        storage.flushed = false;
+        app.sketch_stock_id = Some(chosen);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        assert!(app.doc.history.undo_label().is_none());
+
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.tool, Tool::Sketch);
+        assert_eq!(restored.sketch_stock().unwrap().id, chosen);
+        restored.general_settings.stock.wood.retain(|stock| stock.id != chosen);
+        assert_eq!(restored.sketch_stock().unwrap().id, first);
+    }
+
+    #[test]
     fn sidebar_tab_survives_immediate_reload_without_changing_group_emphasis() {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
@@ -3217,6 +3359,7 @@ mod preference_tests {
                 drawing: Tool::Paint,
                 measurement: Tool::Line,
                 solid: Tool::Select,
+                advanced: Tool::Select,
                 polygon_sides: sides,
                 ..Default::default()
             };
@@ -3228,6 +3371,7 @@ mod preference_tests {
             assert_eq!(app.drawing_tool, Tool::Polygon);
             assert_eq!(app.measurement_tool, Tool::Dimensions);
             assert_eq!(app.solid_tool, Tool::Union);
+            assert_eq!(app.advanced_tool, Tool::FollowMe);
             assert_eq!(app.polygon_sides, expected);
         }
     }
@@ -6324,21 +6468,13 @@ mod face_center_preference_tests {
     }
 }
 
-// Preserve independent saved slots and expand the former Wood group in place.
-// Remove duplicates and append other tools added by newer versions.
+// Keep the saved order of visible slots and append any missing slots.
 pub(super) fn normalized_tool_rail_order(saved: &[Tool]) -> Vec<Tool> {
     let mut order = Vec::with_capacity(Tool::RAIL.len());
     for &tool in saved.iter().chain(Tool::RAIL.iter()) {
         if Tool::RAIL.contains(&tool) && !order.contains(&tool) {
             order.push(tool);
         }
-    }
-    if !saved.contains(&Tool::WoodGlue)
-        && let Some(router) = order.iter().position(|tool| *tool == Tool::Router)
-        && let Some(glue) = order.iter().position(|tool| *tool == Tool::WoodGlue)
-    {
-        let tool = order.remove(glue);
-        order.insert(router + 1, tool);
     }
     order
 }

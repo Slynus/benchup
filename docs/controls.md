@@ -20,6 +20,7 @@
 | Paste in place | Ctrl/Command Shift V; retains the copied coordinates |
 | Automatic geometry snapping | Snap menu → Snap to edge, Snap to face, and Snap to face center; independent, enabled by default, and remembered across restarts |
 | Automatic axis snapping | Snap menu → Snap to axes; enabled by default and remembered across restarts |
+| Sketch | Choose wood stock, click two opposite corners, then move the pointer to choose the thickness direction and click to place the board. |
 | Drawing tools | Click the drawing item in the left toolbar to activate its last-used tool; hover to choose Line, Rectangle, Circle, Polygon, Arc, or Freehand |
 | Line | L; click start and end, then continue drawing |
 | Rectangle | R; click the first corner, then click the opposite corner or type width,height + Enter (for example, `5m,50mm`) |
@@ -30,8 +31,8 @@
 | Follow Me | Advanced → Follow Me; preselect a connected path and click the profile face, or click the profile and trace connected edges |
 | Union flyout | Union button in the left toolbar: Flip, Combine, Union, Intersect, Trim, Split |
 | Flip | Choose Flip, then click a colored mirror plane or use Right / Left / Up for X / Y / Z |
-| Scale | S; select geometry, click a reference point, move or type a scale factor + Enter; axis locks constrain scaling |
-| Offset | F; click near a face boundary, move inward/outward, click or type a length + Enter |
+| Scale | Advanced → Scale or S. Select geometry, click a reference point, move or type a scale factor + Enter; axis locks constrain scaling |
+| Offset | Advanced → Offset or F. Click near a face boundary, move inward/outward, click or type a length + Enter |
 | Move / Copy | M; click a base point and destination; tap Ctrl (Option on Mac) to toggle Copy; type a length + Enter for precision |
 | Aligned copies | After placing a Move copy, type `/N` (or `N/`) + Enter to divide the original span into N equal intervals; type `Nx` (or `xN`, `N*`, `*N`) + Enter for N copies at the original spacing |
 | Paint | B; choose a color in the inspector, then click a filled face |
@@ -101,7 +102,7 @@ Tape Measure and Protractor start in Create Guides mode. Tap Ctrl or Command to 
 
 Dimensions adds persistent linear annotations with extension lines, endpoint ticks, and a meter label. The third click places the dimension away from the measured geometry. During placement, Right / Left / Up locks the dimension line and its displayed length to X / Y / Z while preserving both picked endpoints; repeat the arrow or press Down to return to the full aligned length. If the locked axis is perpendicular to the measured span (for example, Z for two points on a horizontal face), placement moves the extension lines along that axis and preserves the full measured length instead of collapsing the dimension. The saved dimension keeps this alignment when the source geometry changes. Snapped endpoints attach to vertices, edges, or surfaces and update when that geometry moves or scales; deleting the source geometry keeps the annotation at its last position. Free points remain in world coordinates. Select a dimension by its line or label to delete, move, copy, group, or hide it. Dimensions support undo/redo, local saving, and component editing.
 
-The toolbar is ordered Select, Line, Erase, Orbit, Push/Pull, Scale, Offset, Move, Rotate, Paint, Dimensions, Union, Router, Wood Glue, and Advanced. Drag slots to change their order. Dimensions groups Dimensions, Tape Measure, Protractor, Text, and Image, with Dimensions selected by default. Router and Wood Glue are independent buttons in the left toolbar. Every flyout entry has an icon, and each group remembers its last chosen tool across reloads and restarts. Click a group to activate its remembered tool, or hover over it to choose another tool from the flyout. For example, after using Circle, switch to Select and click the drawing group to activate Circle again.
+The toolbar is ordered Select, Sketch, Line, Erase, Orbit, Push/Pull, Move, Rotate, Dimensions, Union, and Advanced. Advanced groups Follow Me, Scale, and Offset. Drag slots to change their order. Dimensions groups Dimensions, Tape Measure, Protractor, Text, and Image, with Dimensions selected by default. Press B or use the viewport color menu to activate Paint. Select an edge to open Router in Properties. Apply automatic wood glue from the Tools menu. Every flyout entry has an icon, and each group remembers its last chosen tool across reloads and restarts. Click a group to activate its remembered tool, or hover over it to choose another tool from the flyout. For example, after using Circle, switch to Select and click the drawing group to activate Circle again.
 
 **Advanced → Follow Me** sweeps a closed planar profile along edges, polylines, segmented arcs, or closed loops. Keep the profile and path in the same editing context; open a group or component first when needed. Place the profile near one end of the path, approximately perpendicular to its first segment. Its placement determines the offset from the path. Select the path edges (or a single face to use its outside perimeter), activate Follow Me, then click the profile face. The profile becomes the swept surface, with caps on open paths and a joined seam on closed loops. Holes in the profile become inner walls.
 

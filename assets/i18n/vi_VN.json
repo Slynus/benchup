@@ -1,4 +1,12 @@
 {
+  "sketch.tool": "Phác thảo",
+  "sketch.instructions": "Chọn phôi gỗ và nhấp vào hai góc đối diện. Sau đó chọn phía để thêm độ dày.",
+  "sketch.thickness_status": "Di chuyển con trỏ để chọn hướng độ dày, rồi nhấp để tạo tấm gỗ.",
+  "sketch.thickness_feedback": "Độ dày cố định {thickness}. Di chuyển con trỏ để chọn một phía, rồi nhấp.",
+  "sketch.no_stock": "Thêm phôi gỗ trong Cài đặt → Vật liệu để dùng công cụ Phác thảo.",
+  "sketch.exceeds_stock": "Hình chữ nhật vượt quá kích thước phôi gỗ. Chiều rộng tối đa {width} và chiều dài tối đa {length}.",
+  "sketch.create_failed": "Không thể tạo tấm gỗ trong ngữ cảnh chỉnh sửa hiện tại.",
+  "sketch.draw_board": "Vẽ tấm gỗ",
   "sidebar.length_format": "Định dạng chiều dài",
   "core.units.fractional": "Phân số",
   "core.units.decimal": "Thập phân",

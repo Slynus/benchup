@@ -7,7 +7,7 @@ const FRAME_INSET: f32 = 7.;
 const SCROLLBAR_HEIGHT: f32 = 6.;
 
 // Separate creation and navigation from modeling, then separate the utility tools.
-pub(super) const DEFAULT_SEPARATORS: [usize; 2] = [4, 10];
+pub(super) const DEFAULT_SEPARATORS: [usize; 2] = [5, 8];
 
 impl BenchUpApp {
     fn tool_rail_width(&self) -> f32 {
@@ -493,6 +493,8 @@ impl BenchUpApp {
             Tool::Line
         } else if Tool::MEASUREMENT_MENU.contains(&self.tool) {
             Tool::Dimensions
+        } else if Tool::ADVANCED.contains(&self.tool) {
+            Tool::FollowMe
         } else {
             self.tool
         }
@@ -503,6 +505,7 @@ impl BenchUpApp {
             Tool::Line => self.drawing_tool,
             Tool::Dimensions => self.measurement_tool,
             Tool::Union => self.solid_tool,
+            Tool::FollowMe => self.advanced_tool,
             tool => tool,
         }
     }

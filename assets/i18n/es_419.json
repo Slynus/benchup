@@ -1,4 +1,12 @@
 {
+  "sketch.tool": "Boceto",
+  "sketch.instructions": "Elige una pieza de madera y haz clic en dos esquinas opuestas. Luego elige hacia qué lado aplicar el espesor.",
+  "sketch.thickness_status": "Mueve el puntero para elegir la dirección del espesor y haz clic para crear la tabla.",
+  "sketch.thickness_feedback": "Espesor fijo de {thickness}. Mueve el puntero para elegir un lado y haz clic.",
+  "sketch.no_stock": "Agrega madera en Configuración → Material para usar Boceto.",
+  "sketch.exceeds_stock": "El rectángulo supera el tamaño de la pieza de madera. Ancho máximo de {width} y largo máximo de {length}.",
+  "sketch.create_failed": "No se pudo crear la tabla en el contexto de edición actual.",
+  "sketch.draw_board": "Dibujar tabla de madera",
   "sidebar.length_format": "Formato de longitud",
   "core.units.fractional": "Fraccionario",
   "core.units.decimal": "Decimal",

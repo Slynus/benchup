@@ -1,4 +1,12 @@
 {
+  "sketch.tool": "Esboço",
+  "sketch.instructions": "Selecione uma peça de madeira e clique em dois cantos opostos. Em seguida, escolha o lado em que deseja aplicar a espessura.",
+  "sketch.thickness_status": "Mova o ponteiro para escolher a direção da espessura e clique para criar a tábua.",
+  "sketch.thickness_feedback": "Espessura fixa de {thickness}. Mova o ponteiro para escolher um lado e clique.",
+  "sketch.no_stock": "Adicione madeira em Configurações → Material para usar o Esboço.",
+  "sketch.exceeds_stock": "O retângulo excede as dimensões da peça de madeira. Largura máxima de {width} e comprimento máximo de {length}.",
+  "sketch.create_failed": "Não foi possível criar a tábua no contexto de edição atual.",
+  "sketch.draw_board": "Desenhar tábua de madeira",
   "sidebar.length_format": "Formato de comprimento",
   "core.units.fractional": "Fracionário",
   "core.units.decimal": "Decimal",

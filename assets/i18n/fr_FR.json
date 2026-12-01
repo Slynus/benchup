@@ -1,4 +1,12 @@
 {
+  "sketch.tool": "Esquisse",
+  "sketch.instructions": "Choisissez une pièce de bois et cliquez sur deux coins opposés. Choisissez ensuite le côté où appliquer l’épaisseur.",
+  "sketch.thickness_status": "Déplacez le pointeur pour choisir le sens de l’épaisseur, puis cliquez pour créer la planche.",
+  "sketch.thickness_feedback": "Épaisseur fixe de {thickness}. Déplacez le pointeur pour choisir un côté, puis cliquez.",
+  "sketch.no_stock": "Ajoutez du bois dans Paramètres → Matériau pour utiliser Esquisse.",
+  "sketch.exceeds_stock": "Le rectangle dépasse les dimensions du bois. Largeur maximale de {width} et longueur maximale de {length}.",
+  "sketch.create_failed": "La planche n’a pas pu être créée dans le contexte de modification actuel.",
+  "sketch.draw_board": "Dessiner une planche de bois",
   "sidebar.length_format": "Format des longueurs",
   "core.units.fractional": "Fractionnaire",
   "core.units.decimal": "Décimal",
