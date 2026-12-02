@@ -2,6 +2,8 @@
 target = "index.html"
 dist = "dist"
 public_url = "./"
+# The editor stays in an inert HTML template until the screen-size check passes.
+pattern_preload = ""
 
 [serve]
 addresses = ["127.0.0.1"]

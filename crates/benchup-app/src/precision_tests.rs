@@ -33,9 +33,10 @@ fn type_dimension(h: &mut Harness, input: &str) {
 
 #[test]
 fn space_stops_every_drawing_tool_before_a_dimension_is_typed() {
-    for tool in Tool::DRAWING {
+    for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
         for input in [""] {
             let mut h = Harness::new();
+            h.app.general_settings.stock.wood.push(stock_settings::Stock::default());
             h.app.set_tool(tool);
             let start = h.at(DVec3::ZERO);
             let end = h.at(DVec3::new(2., 1., 0.));
@@ -68,8 +69,9 @@ fn space_stops_every_drawing_tool_before_a_dimension_is_typed() {
 
 #[test]
 fn space_inside_a_typed_dimension_separates_number_and_unit() {
-    for tool in Tool::DRAWING {
+    for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
         let mut h = Harness::new();
+        h.app.general_settings.stock.wood.push(stock_settings::Stock::default());
         h.app.set_tool(tool);
         let start = h.at(DVec3::ZERO);
         let end = h.at(DVec3::new(2., 1., 0.));
@@ -380,7 +382,7 @@ fn circles_and_polygons_accept_a_radius_with_units() {
 #[test]
 fn rectangle_dimensions_can_be_entered_in_the_focused_measurements_field() {
     let mut h = Harness::new();
-    // The status-bar field is shown when floating dimension boxes are off.
+    // The toolbar field is shown when floating dimension boxes are off.
     h.app.doc.display.dimension_input_overlay = false;
     h.key(Key::R);
     h.click(h.at(DVec3::ZERO));

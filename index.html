@@ -17,14 +17,9 @@
         // Storage may be unavailable; the system color scheme still applies.
       }
     </script>
-    <link data-trunk rel="rust" href="crates/benchup-app/Cargo.toml" data-bin="benchup-app" data-initializer="web/initializer.mjs" />
     <link data-trunk rel="copy-dir" href="assets/branding" data-target-path="assets/branding" />
     <link data-trunk rel="copy-dir" href="assets/i18n" data-target-path="assets/i18n" />
-    <link rel="icon" type="image/x-icon" href="assets/branding/favicon.ico" sizes="16x16 32x32 48x48 64x64 128x128 256x256" />
-    <link rel="icon" type="image/png" sizes="32x32" href="assets/branding/icon-32.png" />
-    <link rel="icon" type="image/svg+xml" sizes="any" href="assets/branding/logo.svg" />
-    <link rel="apple-touch-icon" sizes="180x180" href="assets/branding/apple-touch-icon.png" />
-    <link rel="manifest" href="assets/branding/site.webmanifest" />
+    <link rel="icon" href="data:," />
     <style>
       :root { color-scheme: light; --background: #f0f2ea; --ink: #27352e; --accent: #d94836; }
       @media (prefers-color-scheme: dark) {
@@ -32,6 +27,12 @@
       }
       :root[data-theme="dark"] { color-scheme: dark; --background: #272f29; --ink: #e5eae2; --accent: #f68e7d; }
       html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--background); font-family: system-ui, sans-serif; }
+      #desktop-required { display: none; position: absolute; inset: 0; place-content: safe center; justify-items: center; padding: 24px; text-align: center; color: var(--ink); overflow: auto; }
+      #desktop-required[data-blocked] { display: grid; }
+      #desktop-required p { max-width: 32ch; margin: 8px auto 0; line-height: 1.6; }
+      @media (max-width: 767px), (pointer: coarse) and (max-height: 600px) {
+        #desktop-required { display: grid; }
+      }
       canvas { position: absolute; inset: 0; width: 100%; height: 100%; outline: none; }
       #loading { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; color: var(--ink); background: var(--background); }
       #loading img { width: 72px; height: 72px; margin-bottom: 18px; }
@@ -50,219 +51,16 @@
     </style>
   </head>
   <body>
-    <div id="benchup-workspace">
-      <canvas id="benchup-canvas" tabindex="0"></canvas>
-    </div>
-    <script id="workspace-shortcuts">
-      (() => {
-        const workspace = document.getElementById("benchup-workspace");
-        const canvas = document.getElementById("benchup-canvas");
-        // Cancel browser gestures only for contacts that begin in a model pane.
-        // Keep egui's event propagation and sidebar/text-input gestures intact.
-        const modelTouches = new Set();
-        const inModelPane = (touch) => {
-          const bounds = canvas.getBoundingClientRect();
-          const x = (touch.clientX - bounds.left) * canvas.clientWidth / bounds.width;
-          const y = (touch.clientY - bounds.top) * canvas.clientHeight / bounds.height;
-          const rects = JSON.parse(canvas.getAttribute("data-model-viewports") || "[]");
-          return rects.some(([left, top, right, bottom]) =>
-            x >= left && x <= right && y >= top && y <= bottom);
-        };
-        canvas.addEventListener("touchstart", (event) => {
-          for (const touch of event.changedTouches) {
-            if (inModelPane(touch)) modelTouches.add(touch.identifier);
-          }
-          if (modelTouches.size) event.preventDefault();
-        }, { capture: true, passive: false });
-        canvas.addEventListener("touchmove", (event) => {
-          if (modelTouches.size) event.preventDefault();
-        }, { capture: true, passive: false });
-        for (const type of ["touchend", "touchcancel"]) {
-          canvas.addEventListener(type, (event) => {
-            if (modelTouches.size) event.preventDefault();
-            for (const touch of event.changedTouches) modelTouches.delete(touch.identifier);
-          }, { capture: true, passive: false });
-        }
-        window.addEventListener("blur", () => modelTouches.clear());
-        // Never change the user's window mode for Walk. Keyboard Lock is only
-        // effective in existing API fullscreen; ordinary tabs retain browser-
-        // reserved shortcuts such as Ctrl+W. Pointer Lock works in a window.
-        let captureVersion = 0;
-        const isWalking = () => canvas.dataset.walkActive === "true";
-        const captureState = () => canvas.dataset.walkKeyboardCapture || "idle";
-        const setCaptureState = state => { canvas.dataset.walkKeyboardCapture = state; };
-        let pointerVersion = 0;
-        const pointerState = () => canvas.dataset.walkPointerCapture || "idle";
-        const clearMouseMotion = () => {
-          canvas.dataset.walkLookX = "0";
-          canvas.dataset.walkLookY = "0";
-        };
-        const releaseWalkPointer = () => {
-          ++pointerVersion;
-          canvas.dataset.walkPointerCapture = "idle";
-          clearMouseMotion();
-          if (document.pointerLockElement === canvas) document.exitPointerLock();
-        };
-        const releaseWalkKeyboard = () => {
-          ++captureVersion;
-          releaseWalkPointer();
-          navigator.keyboard?.unlock?.();
-          setCaptureState("idle");
-        };
-        const exitWalkFromBrowser = () => {
-          if (isWalking()) {
-            canvas.dataset.walkExitRequested = "true";
-            // Wake eframe even when the browser consumed the real Escape key.
-            for (const type of ["keydown", "keyup"]) {
-              canvas.dispatchEvent(new KeyboardEvent(type, {
-                key: "Escape", code: "Escape", bubbles: true,
-              }));
-            }
-          }
-          releaseWalkKeyboard();
-        };
-        const captureWalkPointer = async () => {
-          if (!isWalking() || ["pending", "locked"].includes(pointerState())) return;
-          if (!canvas.requestPointerLock) {
-            canvas.dataset.walkPointerCapture = "unavailable";
-            return;
-          }
-          const version = ++pointerVersion;
-          canvas.dataset.walkPointerCapture = "pending";
-          clearMouseMotion();
-          try {
-            // Older browsers return void and report success through events.
-            const result = canvas.requestPointerLock();
-            if (result?.then) await result;
-            if (version !== pointerVersion || !isWalking()) {
-              if (!isWalking() || canvas.dataset.walkPlaced !== "true"
-                  || canvas.dataset.walkInputEnabled !== "true") releaseWalkPointer();
-              return;
-            }
-            if (document.pointerLockElement === canvas) {
-              canvas.dataset.walkPointerCapture = "locked";
-              if (canvas.dataset.walkInputEnabled === "true") canvas.focus({ preventScroll: true });
-            }
-          } catch {
-            if (version === pointerVersion && isWalking()) canvas.dataset.walkPointerCapture = "unavailable";
-          }
-        };
-        document.addEventListener("pointerlockchange", () => {
-          if (document.pointerLockElement === canvas) {
-            if (isWalking() && (pointerState() === "pending" || canvas.dataset.walkPlaced === "true")) {
-              clearMouseMotion();
-              canvas.dataset.walkPointerCapture = "locked";
-            } else { releaseWalkPointer(); }
-          } else if (pointerState() === "locked") {
-            // Browser Escape may unlock the pointer without sending Escape to
-            // eframe. Exit Walk and restore the pre-walk camera in that case.
-            exitWalkFromBrowser();
-          }
-        });
-        document.addEventListener("pointerlockerror", () => {
-          if (pointerState() === "pending") canvas.dataset.walkPointerCapture = "unavailable";
-        });
-        document.addEventListener("mousemove", event => {
-          if (document.pointerLockElement !== canvas || !isWalking()
-              || canvas.dataset.walkPlaced !== "true" || canvas.dataset.walkInputEnabled !== "true") return;
-          for (const [key, movement] of [["walkLookX", event.movementX], ["walkLookY", event.movementY]]) {
-            if (Number.isFinite(movement)) {
-              canvas.dataset[key] = String((Number(canvas.dataset[key]) || 0) + movement);
-            }
-          }
-        }, { capture: true });
-        const captureWalkKeyboard = async () => {
-          if (!isWalking() || ["pending", "locked"].includes(captureState())) return;
-          if (!navigator.keyboard?.lock || !document.fullscreenElement) {
-            setCaptureState("unavailable");
-            return;
-          }
-          const version = ++captureVersion;
-          setCaptureState("pending");
-          const cancelled = () => version !== captureVersion || !isWalking();
-          const cleanCancelled = () => {
-            if (!isWalking()) {
-              navigator.keyboard.unlock();
-            }
-          };
-          try {
-            // Leave Escape unlocked so the browser's normal exit still works.
-            await navigator.keyboard.lock(["KeyW", "KeyA", "KeyS", "KeyD"]);
-            if (cancelled()) { cleanCancelled(); return; }
-            if (canvas.dataset.walkInputEnabled === "true") canvas.focus({ preventScroll: true });
-            setCaptureState("locked");
-          } catch {
-            if (!cancelled()) setCaptureState("unavailable");
-          }
-        };
-        canvas.addEventListener("pointerup", event => {
-          if (event.button === 0 && isWalking()
-              && canvas.dataset.walkInputEnabled === "true" && inModelPane(event)) {
-            void captureWalkPointer();
-            void captureWalkKeyboard();
-          }
-        }, { capture: true });
-        new MutationObserver(() => {
-          if (!isWalking()) releaseWalkKeyboard();
-          else if (canvas.dataset.walkPlaced !== "true"
-              || (canvas.dataset.walkInputEnabled !== "true" && pointerState() === "locked")) releaseWalkPointer();
-        }).observe(canvas, { attributes: true, attributeFilter: ["data-walk-active", "data-walk-input-enabled", "data-walk-placed"] });
-        document.addEventListener("fullscreenchange", () => {
-          if (!document.fullscreenElement && captureState() === "locked") {
-            ++captureVersion;
-            navigator.keyboard?.unlock?.();
-            setCaptureState("unavailable");
-          }
-        });
-        window.addEventListener("blur", () => {
-          if (captureState() === "locked" || pointerState() === "locked") exitWalkFromBrowser();
-        });
-        window.addEventListener("pagehide", releaseWalkKeyboard);
-        // Keep these in sync with BenchUpApp::keyboard in app.rs. eframe only
-        // cancels a subset of browser shortcuts, even with should_prevent_default.
-        const commandKeys = new Set(["a", "f", "n", "o", "s", "y", "z"]);
-        const canvasKeys = new Set([
-          " ", "a", "b", "c", "d", "e", "f", "g", "i", "l", "m",
-          "o", "p", "q", "r", "s", "t", "w", "ArrowDown", "ArrowLeft",
-          "ArrowRight", "ArrowUp", "Backspace", "Delete", "Enter", "Tab",
-        ]);
-        workspace.addEventListener("keydown", (event) => {
-          if (event.isComposing || event.getModifierState("AltGraph")) return;
-          // Match eframe's logical key, with a physical fallback for layouts
-          // whose characters do not map to an egui key.
-          let key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-          if (!/^[a-z]$/.test(key) && /^Key[A-Z]$/.test(event.code)) {
-            key = event.code.slice(3).toLowerCase();
-          }
-          const command = event.ctrlKey || event.metaKey;
-          // Keep Walk modifiers and movement in the canvas, including Shift
-          // for crouching, while still delivering every event to eframe.
-          const walking = event.target === canvas && canvas.dataset.walkActive === "true";
-          const walkKey = ["w", "a", "s", "d", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Alt", "Shift", "Control"].includes(key);
-          // Do not cancel C/X/V: their default action delivers the native
-          // clipboard events consumed (and cancelled) by eframe.
-          if ((walking && walkKey) || (command && commandKeys.has(key))
-              || (!command && (key === "F1" || key === "Escape"))
-              || (!command && event.target === canvas && canvasKeys.has(key))) {
-            event.preventDefault();
-          }
-          // Leave propagation intact so eframe still receives the shortcut.
-        }, { capture: true, passive: false });
-        // eframe inserts its text input beside the canvas inside this wrapper,
-        // so command shortcuts are also protected while editing app text.
-      })();
-    </script>
-    <div id="loading">
-      <img src="assets/branding/logo.svg" alt="" width="72" height="72" />
-      <strong>BenchUp<span>.</span></strong>
-      <p id="loading-label" role="status"></p>
-      <div id="loading-progress" class="loading-progress" role="progressbar" aria-labelledby="loading-download" aria-valuemin="0" aria-valuemax="100"></div>
-      <p id="loading-download" role="status"></p>
-    </div>
-    <script id="startup-messages">
-      // The WASM initializer shares this catalog lookup: Rust's tr! is not
-      // available until the download has finished. The inspector preferences
-      // remain authoritative; this plain language code is their startup mirror.
+    <main id="desktop-required">
+      <svg class="warning-icon" viewBox="-12 -12 24 24" width="64" height="64" aria-hidden="true">
+        <path d="M0-9 9 7H-9Z" fill="#FBBF24"/>
+        <path d="M0-3.5V1" stroke="#412400" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cy="4" r="1" fill="#412400"/>
+      </svg>
+      <p>BenchUp only works on desktop. Open this page on a desktop computer to use the editor.</p>
+    </main>
+    <script id="startup-language">
+      // Inspector preferences remain authoritative; this plain code is their startup mirror.
       const supportedLanguages = ["en_US", "es_419", "fr_FR", "it_IT", "pt_BR", "vi_VN", "zh_CN"];
       const matchLanguage = locale => {
         const parts = locale.toLowerCase().replaceAll("_", "-").split("-");
@@ -277,6 +75,27 @@
         language = (navigator.languages || []).map(matchLanguage).find(Boolean) || "en_US";
       }
       document.documentElement.lang = language.replace("_", "-");
+    </script>
+  <template id="desktop-app">
+    <link data-trunk rel="rust" href="crates/benchup-app/Cargo.toml" data-bin="benchup-app" data-initializer="web/initializer.mjs" />
+    <link rel="icon" type="image/x-icon" href="assets/branding/favicon.ico" sizes="16x16 32x32 48x48 64x64 128x128 256x256" />
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/branding/icon-32.png" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="assets/branding/logo.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/branding/apple-touch-icon.png" />
+    <link rel="manifest" href="assets/branding/site.webmanifest" />
+    <div id="benchup-workspace">
+      <canvas id="benchup-canvas" tabindex="0"></canvas>
+    </div>
+    <script data-trunk src="web/workspace-shortcuts.js"></script>
+    <div id="loading">
+      <img src="assets/branding/logo.svg" alt="" width="72" height="72" />
+      <strong>BenchUp<span>.</span></strong>
+      <p id="loading-label" role="status"></p>
+      <div id="loading-progress" class="loading-progress" role="progressbar" aria-labelledby="loading-download" aria-valuemin="0" aria-valuemax="100"></div>
+      <p id="loading-download" role="status"></p>
+    </div>
+    <script id="startup-messages">
+      // The WASM initializer shares this catalog lookup until Rust is available.
       window.benchupStartupMessages = fetch(`assets/i18n/${language}.json`)
         .then(response => {
           if (response.ok) return response;
@@ -297,6 +116,28 @@
           return messages;
         })
         .catch(() => {}); // Loading the application is independent of this request.
+    </script>
+  </template>
+    <script id="desktop-gate">
+      (() => {
+        const warning = document.getElementById("desktop-required");
+        if (getComputedStyle(warning).display !== "none") {
+          warning.dataset.blocked = "";
+          // Mirror web.desktop_required so the warning needs no catalog download.
+          const translations = {
+            es_419: "BenchUp solo funciona en computadoras. Abre esta página en una computadora para usar el editor.",
+            fr_FR: "BenchUp fonctionne uniquement sur ordinateur. Ouvrez cette page sur un ordinateur pour utiliser l’éditeur.",
+            it_IT: "BenchUp funziona solo su computer. Apri questa pagina su un computer per usare l’editor.",
+            pt_BR: "O BenchUp funciona apenas em computadores. Abra esta página em um computador para usar o editor.",
+            vi_VN: "BenchUp chỉ hoạt động trên máy tính. Hãy mở trang này trên máy tính để sử dụng trình chỉnh sửa.",
+            zh_CN: "BenchUp 仅支持电脑。请在电脑上打开此页面以使用编辑器。",
+          };
+          if (translations[language]) warning.querySelector("p").textContent = translations[language];
+          return;
+        }
+        warning.remove();
+        document.body.append(document.getElementById("desktop-app").content.cloneNode(true));
+      })();
     </script>
   </body>
 </html>

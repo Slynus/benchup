@@ -1,8 +1,7 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
 use benchup_core::{Axis, Tool};
 
-// Every icon uses the same theme palette in the rail, flyouts, and cursor.
-// Selection is indicated by the button background and label.
+// Tool buttons, flyouts, and cursors share the same theme palette.
 const OUTLINE: Color32 = Color32::from_rgb(63, 70, 76);
 
 #[derive(Clone, Copy)]
@@ -284,6 +283,15 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                 stroke,
                 egui::StrokeKind::Inside,
             );
+        }
+        Tool::Sketch => {
+            let top = [xy(-1., 0.05), xy(0.2, 0.05), xy(1., -0.7), xy(-0.2, -0.7)];
+            p.add(egui::Shape::convex_polygon(top.to_vec(), face, stroke));
+            p.add(egui::Shape::line(
+                vec![top[0], xy(-1., 0.62), xy(0.2, 0.62), xy(1., -0.13), top[2]],
+                stroke,
+            ));
+            p.line_segment([top[1], xy(0.2, 0.62)], stroke);
         }
         Tool::Image => {
             p.rect_filled(Rect::from_two_pos(xy(-1., -0.8), xy(1., 0.8)), 0, face);
@@ -850,6 +858,36 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
     let s = Stroke::new(1.5, color);
     let at = |x: f32, y: f32| c + egui::vec2(x, y);
     match kind {
+        "cut_list" => {
+            p.rect_stroke(Rect::from_min_max(at(-7., -5.5), at(7., 5.5)), 1, s, egui::StrokeKind::Inside);
+            p.line_segment([at(-6.5, -2.5), at(6.5, -2.5)], Stroke::new(1., color));
+            p.line_segment([at(-2.5, -2.5), at(-2.5, 5.)], Stroke::new(1., color));
+        }
+        "receipt" => {
+            let stroke = Stroke::new(1.2, color);
+            p.add(egui::Shape::closed_line(vec![
+                at(-4.5, -6.), at(4.5, -6.), at(4.5, 6.), at(2., 4.5),
+                at(0., 6.), at(-2., 4.5), at(-4.5, 6.),
+            ], stroke));
+            for y in [-3., 0.] {
+                p.line_segment([at(-2.5, y), at(2.5, y)], stroke);
+            }
+        }
+        "plan_list" => {
+            for (y, end) in [(-4., 5.5), (0., 5.5), (4., 1.5)] {
+                p.line_segment([at(-5.5, y), at(end, y)], s);
+            }
+        }
+        "printer" => {
+            let stroke = Stroke::new(1.2, color);
+            for (min, max) in [
+                (at(-4.5, -6.5), at(4.5, -2.5)),
+                (at(-6., -2.5), at(6., 3.5)),
+                (at(-4., 2.), at(4., 6.5)),
+            ] {
+                p.rect_stroke(Rect::from_min_max(min, max), 1, stroke, egui::StrokeKind::Inside);
+            }
+        }
         "router" => tool_vectors(
             p,
             Rect::from_center_size(c, egui::Vec2::splat(26.)),
@@ -924,6 +962,15 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             ));
             p.rect_stroke(Rect::from_min_max(at(-4., -4.), at(7., 8.)), 1, s, egui::StrokeKind::Middle);
         }
+        "duplicate" => {
+            p.add(egui::Shape::line(
+                vec![at(-8., 3.), at(-8., -8.), at(3., -8.)],
+                s,
+            ));
+            p.rect_stroke(Rect::from_min_max(at(-4., -4.), at(8., 8.)), 1, s, egui::StrokeKind::Middle);
+            p.line_segment([at(-1., 2.), at(5., 2.)], s);
+            p.line_segment([at(2., -1.), at(2., 5.)], s);
+        }
         "paste" => {
             p.add(egui::Shape::line(
                 vec![at(-3., -6.), at(-7., -6.), at(-7., 8.), at(7., 8.), at(7., -6.), at(3., -6.)],
@@ -997,6 +1044,17 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
                     .map(|(x, y)| c + egui::vec2(x, y)).to_vec(),
                 s,
             ));
+        }
+        "fullscreen" | "exit_fullscreen" => {
+            let (corner, end) = if kind == "fullscreen" { (7., 2.) } else { (3., 8.) };
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    p.add(egui::Shape::line(
+                        vec![at(x * end, y * corner), at(x * corner, y * corner), at(x * corner, y * end)],
+                        s,
+                    ));
+                }
+            }
         }
         "suggest_feature" => {
             p.circle_stroke(c + egui::vec2(0., -2.), 4.5, s);
@@ -1390,23 +1448,6 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             );
             p.circle_stroke(c, 3., s);
             p.line_segment([c + egui::vec2(-4., -6.), c + egui::vec2(1., -6.)], s);
-        }
-        "view_standard_views" => {
-            let at = |x: f32, y: f32| c + egui::vec2(x, y);
-            p.add(egui::Shape::closed_line(
-                vec![
-                    at(0., -8.),
-                    at(7., -4.),
-                    at(7., 4.),
-                    at(0., 8.),
-                    at(-7., 4.),
-                    at(-7., -4.),
-                ],
-                s,
-            ));
-            for end in [at(-7., -4.), at(7., -4.), at(0., 8.)] {
-                p.line_segment([c, end], s);
-            }
         }
         "display" => {
             p.rect_stroke(

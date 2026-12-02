@@ -70,7 +70,7 @@ pub(super) struct Project {
     pub confirm: Option<Action>,
     pub after_save: Option<Action>,
     pub error: Option<String>,
-    pub cut_report: Option<(CutReport, bool)>,
+    pub workshop_labels_selection: Option<bool>,
     // Both reports share scope so their marks can be printed for the same parts.
     pub cutting_plan_selection_preference: Option<bool>,
     pub cutting_plan_layout: crate::cutting_layout::Settings,
@@ -97,7 +97,7 @@ impl Default for Project {
             confirm: None,
             after_save: None,
             error: None,
-            cut_report: None,
+            workshop_labels_selection: None,
             cutting_plan_selection_preference: None,
             cutting_plan_layout: crate::cutting_layout::Settings::default(),
             cutting_plan_used_area_cost: false,
@@ -141,7 +141,7 @@ impl Project {
         (self.pending.is_some() || self.preview_save.is_some())
             || self.confirm.is_some()
             || self.error.is_some()
-            || self.cut_report.is_some()
+            || self.workshop_labels_selection.is_some()
             || self.external_change
     }
 }
@@ -187,12 +187,12 @@ impl BenchUpApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button(tr!("common.remove"))
                             .on_hover_text(tr!("projects.remove_from_recent_projects"))
-                            .clicked()
+                            .menu_activated()
                         {
                             remove = Some(index);
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            if ui.add(Self::menu_item_button(ui, label, None).wrap()).on_hover_text(detail).clicked() {
+                            if ui.add(Self::menu_item_button(ui, label, None).wrap()).on_hover_text(detail).menu_activated() {
                                 chosen = Some(index);
                             }
                         });
@@ -202,6 +202,7 @@ impl BenchUpApp {
             if let Some(index) = remove {
                 self.project.recent.remove(index);
                 ctx.request_repaint();
+                ui.close();
             } else if let Some(index) = chosen {
                 self.request_project(Action::Recent(index), ctx);
                 ui.close();
@@ -229,6 +230,8 @@ impl BenchUpApp {
         doc.display.group_emphasis = self.doc.display.group_emphasis;
         doc.display.grain_direction = self.doc.display.grain_direction;
         doc.display.router_preview = self.doc.display.router_preview;
+        doc.display.environment_horizon = self.doc.display.environment_horizon;
+        doc.display.tool_tooltips = self.doc.display.tool_tooltips;
         // Snapping targets are app preferences, including when an older project
         // carries the former geometry master switch in its document.
         doc.snap_to_geometry =
@@ -238,8 +241,8 @@ impl BenchUpApp {
         storage::invalidate_selection_source();
         self.doc = doc;
         self.doc_epoch += 1;
-        self.viewports
-            .reframe_project(&self.doc.camera, &self.doc.viewport_cameras);
+        self.view_transition = None;
+        self.touch_zoom = Default::default();
         self.selected = Self::restore_document_selection(&mut self.doc);
         self.outliner_anchor = None;
         self.hover = None;
@@ -262,7 +265,7 @@ impl BenchUpApp {
         self.project.confirm = None;
         self.project.after_save = None;
         self.project.error = None;
-        self.project.cut_report = None;
+        self.project.workshop_labels_selection = None;
         let screenshot_settings = std::mem::take(&mut self.screenshot.settings);
         self.screenshot = screenshot_dialog::ScreenshotDialog::default();
         self.screenshot.settings = screenshot_settings;
@@ -389,11 +392,19 @@ impl BenchUpApp {
         }
     }
 
+    pub(super) fn cut_report_selection(&self) -> bool {
+        !self.selected.is_empty() && self.project.cutting_plan_selection_preference.unwrap_or(true)
+    }
+
     pub(super) fn prepare_cut_report(&mut self, report: CutReport) {
-        if !self.project.blocked() {
-            let selection = !self.selected.is_empty()
-                && self.project.cutting_plan_selection_preference.unwrap_or(true);
-            self.project.cut_report = Some((report, selection));
+        if self.project.blocked() {
+            return;
+        }
+        match report {
+            CutReport::CuttingPlan => self.main_section = MainSection::CutList,
+            CutReport::WorkshopLabels => {
+                self.project.workshop_labels_selection = Some(self.cut_report_selection());
+            }
         }
     }
 
@@ -444,7 +455,6 @@ impl BenchUpApp {
             return;
         }
         self.sync_stock_materials(ctx);
-        self.sync_viewport_cameras();
         self.sync_selection();
         if let Some(link) = &mut self.doc.shared_project {
             link.file_updated_at = sharing::now_timestamp();
@@ -473,7 +483,7 @@ impl BenchUpApp {
                 && self.doc.model.connections.is_empty()
                 && self.history_preview.is_none() && self.modeling.is_none()
                 && self.joint_highlight_preview_key().is_none())
-                .then(|| self.viewports.capture_resident(
+                .then(|| self.scene_cache.capture_resident(
                     &super::screenshot_dialog::capture_display(&self.doc, ctx.global_style().visuals.dark_mode),
                     self.render_model.shared(), self.render_model.revision(),
                 )).flatten().map(|scene| (scene, crate::screenshots::visible_points_with_entities(&self.doc.model, &self.entity_cache)));
@@ -606,9 +616,7 @@ impl BenchUpApp {
                 #[cfg(target_arch = "wasm32")]
                 let reloading = false;
                 if reloading {
-                    self.sync_viewport_cameras();
                     doc.camera = self.doc.camera.clone();
-                    doc.viewport_cameras = self.doc.viewport_cameras.clone();
                 }
                 self.replace_project(*doc, path, ctx);
                 if !reloading {
@@ -865,56 +873,62 @@ impl BenchUpApp {
         }
     }
 
+    pub(super) fn cut_list_content(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 10)).show(ui, |ui| {
+            ui.text_heading(tr!("projects.woodworking_cutting_plan"));
+            ui.text_weak(tr!("projects.create_a_pdf_with_quantities_and_finished_cut"));
+        });
+        let generate = egui::Panel::bottom("cut_list_export")
+            .exact_size(52.)
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 8)))
+            .show(ui, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    primary_button(ui, tr!("projects.generate_pdf"), !self.project.blocked()).clicked()
+                }).inner
+            }).inner;
+
+        let initial = self.cut_report_selection();
+        let mut selection = initial;
+        let revision = self.document_revision(&ctx);
+        let model = self.document_model.shared();
+        self.cutting_plan_body(ui, &ctx, &mut selection, revision, &model);
+        if selection != initial {
+            self.project.cutting_plan_selection_preference = Some(selection);
+        }
+        if generate {
+            self.export_cut_report(&ctx, CutReport::CuttingPlan, selection);
+        }
+    }
+
     pub(super) fn project_dialogs(&mut self, ctx: &egui::Context) {
-        if let Some((report, mut selection)) = self.project.cut_report {
+        if let Some(mut selection) = self.project.workshop_labels_selection {
             let selection_before = selection;
-            let (id, title, description) = match report {
-                CutReport::CuttingPlan => (
-                    "woodworking_cutting_plan",
-                    tr!("projects.woodworking_cutting_plan"),
-                    tr!("projects.create_a_pdf_with_quantities_and_finished_cut"),
-                ),
-                CutReport::WorkshopLabels => (
-                    "workshop_labels",
-                    tr!("projects.workshop_labels"),
-                    tr!("projects.create_one_label_per_piece_with_its_cutting"),
-                ),
-            };
-            let width = if report == CutReport::CuttingPlan { 1440. } else { 480. };
-            let cut_inputs = (report == CutReport::CuttingPlan)
-                .then(|| (self.document_revision(ctx), self.document_model.shared()));
-            let response = Modal::new(id, width)
-                .resizable(report == CutReport::CuttingPlan)
-                .show(ctx, |modal| {
-                    modal.header(|ui| {
-                        ui.text_heading(title);
-                        ui.text_weak(description);
-                    });
-                    if let Some((revision, model)) = &cut_inputs {
-                        modal.body_unpadded(700., |ui| {
-                            self.cutting_plan_body(ui, ctx, &mut selection, *revision, model);
-                        });
-                    } else {
-                        modal.body(|ui| self.cut_report_controls(ui, report, &mut selection));
-                    }
-                    modal.footer(|ui| {
-                        if ui.button(tr!("common.cancel")).clicked() { Some(false) }
-                        else if primary_button(ui, tr!("projects.generate_pdf"), true).clicked() { Some(true) }
-                        else { None }
-                    })
+            let report = CutReport::WorkshopLabels;
+            let response = Modal::new("workshop_labels", 480.).show(ctx, |modal| {
+                modal.header(|ui| {
+                    ui.text_heading(tr!("projects.workshop_labels"));
+                    ui.text_weak(tr!("projects.create_one_label_per_piece_with_its_cutting"));
                 });
+                modal.body(|ui| self.cut_report_controls(ui, report, &mut selection));
+                modal.footer(|ui| {
+                    if ui.button(tr!("common.cancel")).clicked() { Some(false) }
+                    else if primary_button(ui, tr!("projects.generate_pdf"), true).clicked() { Some(true) }
+                    else { None }
+                })
+            });
             if selection != selection_before {
                 self.project.cutting_plan_selection_preference = Some(selection);
             }
             if let Some(generate) = response.inner {
-                self.project.cut_report = None;
+                self.project.workshop_labels_selection = None;
                 if generate {
                     self.export_cut_report(ctx, report, selection);
                 }
             } else if response.should_close() {
-                self.project.cut_report = None;
+                self.project.workshop_labels_selection = None;
             } else {
-                self.project.cut_report = Some((report, selection));
+                self.project.workshop_labels_selection = Some(selection);
             }
         }
         if self.project.pending.is_some() || self.project.preview_save.is_some() {

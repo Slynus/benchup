@@ -716,7 +716,7 @@ impl BenchUpApp {
         let scroll = sidebar::restored_scroll_area(
             ui, "connections/fasteners",
             egui::ScrollArea::vertical().id_salt("automatic_fasteners_scroll")
-                .content_margin(18)
+                .content_margin(sidebar::INSPECTOR_MARGIN)
                 .auto_shrink([false, false]),
         ).show(ui, |ui| {
             sidebar::inspector_section(ui, tr!("fasteners.automatic_fasteners"), "connections/fasteners", true, |ui| {

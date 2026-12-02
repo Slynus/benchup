@@ -1,7 +1,7 @@
 //! Floating dimension inputs drawn on the geometry being sized.
 //!
 //! Typed characters already flow into `length_input` without focusing the
-//! status-bar field. These boxes mirror that buffer (or the live value when
+//! toolbar field. These boxes mirror that buffer (or the live value when
 //! nothing is typed) centered on the edge that the value changes, so the user
 //! sees where the dimension lands. Rectangles show one box per side; Tab
 //! switches which side receives typing. The boxes are display-only: a second
@@ -41,7 +41,7 @@ struct DimensionBox {
 const POINT_GAP: f32 = 24.;
 
 impl BenchUpApp {
-    /// Label shared by the status-bar field and the floating box.
+    /// Label shared by the toolbar field and the floating box.
     pub(super) fn precision_field_label(&self) -> &'static str {
         match self.tool {
             Tool::Scale => tr!("app.factor"),
@@ -50,7 +50,7 @@ impl BenchUpApp {
             Tool::Offset => tr!("app.offset"),
             Tool::Move if self.last_move_copy.is_some() => tr!("app.copies"),
             Tool::Move => tr!("app.distance"),
-            Tool::Rectangle | Tool::Image => tr!("app.width_height"),
+            tool if tool.is_rectangle() => tr!("app.width_height"),
             Tool::Circle | Tool::Polygon => tr!("app.radius"),
             Tool::Arc
                 if self
@@ -67,7 +67,7 @@ impl BenchUpApp {
 
     /// A rectangle is being drawn, so input is split into width and height.
     pub(super) fn rect_fields_active(&self) -> bool {
-        self.drawing.is_some() && matches!(self.tool, Tool::Rectangle | Tool::Image)
+        self.drawing.is_some() && self.tool.is_rectangle() && self.sketch_thickness().is_none()
     }
 
     fn rect_parts(&self) -> (String, String) {

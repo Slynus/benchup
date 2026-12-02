@@ -42,7 +42,7 @@ fn apply_draft(model: &mut Model, draft: &BTreeMap<u64, Settings>) {
 #[derive(Default)]
 pub(super) struct Editor {
     pub(super) reveal: bool,
-    scroll_to: bool,
+    pub(super) scroll_to: bool,
     selection: BTreeSet<u64>,
     board: Option<Target>,
     scope: Option<u64>,
@@ -486,7 +486,7 @@ impl BenchUpApp {
             self.notice = None;
         }
         // Switching tools clears the transient router editor. Rebuild it after
-        // the switch so Properties keeps the clicked edge's routing controls.
+        // the switch so the Router section shows the clicked edge's profile.
         self.set_tool(Tool::Select);
         self.inspect_router_edge(edge, ctx);
     }
@@ -576,16 +576,15 @@ impl BenchUpApp {
         });
     }
 
-    /// Reveal Properties once per tool activation or edge click. Disclosure
+    /// Reveal Router once per tool activation or edge click. Disclosure
     /// state is then owned by the shared, immediately persisted preferences.
-    pub(super) fn reveal_router_properties(&mut self, ctx: &egui::Context) {
+    pub(super) fn reveal_router_section(&mut self, ctx: &egui::Context) {
         if !std::mem::take(&mut self.router_editor.reveal) {
             return;
         }
         self.inspector = true;
         self.fasteners.open = false;
         self.joinery.open = false;
-        sidebar::set_section_open(ctx, "entity_info", true);
         sidebar::set_section_open(ctx, "router", true);
         self.router_editor.scroll_to = true;
         ctx.request_repaint();
@@ -601,7 +600,7 @@ impl BenchUpApp {
         }
         self.load_route_edges(board, edges);
         self.router_editor.reveal = true;
-        self.reveal_router_properties(ctx);
+        self.reveal_router_section(ctx);
     }
 
     pub(super) fn router_selection_click(&mut self, ctx: &egui::Context, pos: Pos2, hit: u64) {
@@ -624,13 +623,13 @@ impl BenchUpApp {
             let board = Target::for_edge(&self.doc.model, edge).unwrap();
             self.load_route_edges(board, BTreeSet::from([edge]));
             self.router_editor.reveal = true;
-            self.reveal_router_properties(ctx);
+            self.reveal_router_section(ctx);
         } else {
             self.router_editor = Default::default();
         }
     }
 
-    pub(super) fn router_properties(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn router_contents(&mut self, ui: &mut egui::Ui) {
         if self.router_editor.scope != self.doc.model.edit_context
             || self.router_editor.selection != self.selected
         {
@@ -650,6 +649,7 @@ impl BenchUpApp {
             let board = Target::for_edge(&self.doc.model, edge).unwrap();
             self.load_route_edges(board, self.selected.clone());
         }
+        ui.text_weak(tr!("router.select_edges"));
         if self.selected.is_empty()
             || !self
                 .router_editor
@@ -660,18 +660,6 @@ impl BenchUpApp {
             self.router_editor.validation = None;
             return;
         }
-        ui.add_space(8.);
-        // Reuse the original stable key when nesting the former Router panel.
-        let response =
-            sidebar::inspector_section(ui, tr!("router.router"), "router", false, |ui| {
-                self.router_contents(ui);
-            });
-        if std::mem::take(&mut self.router_editor.scroll_to) {
-            response.inner.scroll_to_me(Some(egui::Align::Center));
-        }
-    }
-
-    fn router_contents(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let scope = self.doc.model.edit_context;
         let board = self
@@ -695,7 +683,6 @@ impl BenchUpApp {
                 .any(|id| self.doc.model.route_on_surface(*id));
             self.router_editor.surface_revision = Some(revision);
         }
-        ui.text_weak(tr!("router.select_edges"));
         let mut settings = self
             .router_editor
             .draft
@@ -775,6 +762,16 @@ impl BenchUpApp {
 mod tests {
     use super::*;
     use crate::test_ui::ContextExt as _;
+
+    fn label(shape: &egui::Shape, text: &str) -> Option<Pos2> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.job.text == text => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| label(s, text)),
+            _ => None,
+        }
+    }
 
     #[test]
     fn router_click_opens_the_owning_group_and_returns_to_select_with_its_edge() {
@@ -894,24 +891,15 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run_test_ui(input(vec![]), |ui| app.router_properties(ui));
-            let output = ctx.run_test_ui(input(vec![]), |ui| app.router_properties(ui));
-            fn label(shape: &egui::Shape, text: &str) -> Option<Pos2> {
-                match shape {
-                    egui::Shape::Text(t) if t.galley.job.text == text => {
-                        Some(t.pos + t.galley.size() * 0.5)
-                    }
-                    egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| label(s, text)),
-                    _ => None,
-                }
-            }
+            let _ = ctx.run_test_ui(input(vec![]), |ui| app.router_contents(ui));
+            let output = ctx.run_test_ui(input(vec![]), |ui| app.router_contents(ui));
             let card = output
                 .shapes
                 .iter()
                 .find_map(|s| label(&s.shape, Profile::Groove.label()))
                 .unwrap();
             let _ = ctx.run_test_ui(input(vec![egui::Event::PointerMoved(card)]), |ui| {
-                app.router_properties(ui)
+                app.router_contents(ui)
             });
             assert!(
                 app.router_editor.validation.is_none(),
@@ -930,13 +918,13 @@ mod tests {
                             modifiers: egui::Modifiers::NONE,
                         },
                     ]),
-                    |ui| app.router_properties(ui),
+                    |ui| app.router_contents(ui),
                 );
             }
             assert_eq!(app.doc.model.routes[&edge].profile, Profile::Groove);
             assert_eq!(app.doc.model.vertices, stock.vertices);
             assert!(app.doc.model.evaluate_joinery().errors.is_empty());
-            let output = ctx.run_test_ui(input(vec![]), |ui| app.router_properties(ui));
+            let output = ctx.run_test_ui(input(vec![]), |ui| app.router_contents(ui));
             assert!(
                 output
                     .shapes
@@ -966,22 +954,17 @@ mod tests {
             );
             app.set_tool(tool);
             let ctx = egui::Context::default();
-            let mut height = 0.;
-            let mut render = |app: &mut BenchUpApp| {
-                let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-                    let top = ui.cursor().min.y;
-                    app.router_properties(ui);
-                    height = ui.cursor().min.y - top;
-                });
-                height
+            let shows_profiles = |app: &mut BenchUpApp| {
+                let output = ctx.run_test_ui(egui::RawInput::default(), |ui| app.router_contents(ui));
+                output.shapes.iter().any(|s| label(&s.shape, Profile::Groove.label()).is_some())
             };
-            assert_eq!(render(&mut app), 0.);
+            assert!(!shows_profiles(&mut app));
             app.selected.insert(face);
-            assert_eq!(render(&mut app), 0.);
+            assert!(!shows_profiles(&mut app));
             app.selected = BTreeSet::from([edge]);
-            assert!(render(&mut app) > 0.);
+            assert!(shows_profiles(&mut app));
             app.selected.clear();
-            assert_eq!(render(&mut app), 0.);
+            assert!(!shows_profiles(&mut app));
             assert!(app.router_editor.validation.is_none());
             assert!(app.doc.history.is_empty());
         }
@@ -1014,7 +997,7 @@ mod tests {
         let mut app = BenchUpApp::with_document(doc, None, true);
         assert!(app.doc.model.enter_object(board) || app.doc.model.edit_context == Some(board));
         app.selected.insert(edge);
-        // Router opens the edge in Select/Properties before applying settings.
+        // Router selects the edge and opens its section before applying settings.
         app.set_tool(Tool::Select);
         let ctx = egui::Context::default();
         app.load_route_edges(Target::Object(board), BTreeSet::from([edge]));

@@ -6,14 +6,35 @@ const vm = require('node:vm');
 
 const catalog = require('../assets/i18n/en_US.json');
 const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
-const startup = html.match(/<script id="startup-messages">([\s\S]*?)<\/script>/)[1];
+const script = id => html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`))[1];
+const startupLanguage = script('startup-language');
+const startup = script('startup-messages');
 
 function runStartup(document, fetch, {language = null, languages = ['en-US'], storageBlocked = false} = {}) {
     document.documentElement ??= {};
-    return vm.runInNewContext(startup, {document, fetch, window: {}, navigator: {languages},
+    return vm.runInNewContext(startupLanguage + startup, {document, fetch, window: {}, navigator: {languages},
         localStorage: {getItem() { if (storageBlocked) throw new Error('blocked'); return language; }},
         Math: {random: () => 0, floor: Math.floor}});
 }
+
+test('the mobile warning matches each catalog without activating the editor or fetching translations', () => {
+    const warningMarkup = html.match(/<main id="desktop-required">([\s\S]*?)<\/main>/)[1];
+    const english = warningMarkup.match(/<p>(.*?)<\/p>/)[1];
+    for (const locale of ['en_US', 'es_419', 'fr_FR', 'it_IT', 'pt_BR', 'vi_VN', 'zh_CN']) {
+        const paragraph = {textContent: english};
+        const warning = {dataset: {}, querySelector: () => paragraph};
+        const document = {documentElement: {}, getElementById(id) {
+            assert.equal(id, 'desktop-required');
+            return warning;
+        }};
+        vm.runInNewContext(startupLanguage + script('desktop-gate'), {
+            document, navigator: {}, getComputedStyle: () => ({display: 'grid'}),
+            localStorage: {getItem: () => locale},
+        });
+        assert.equal(warning.dataset.blocked, '');
+        assert.equal(paragraph.textContent, require(`../assets/i18n/${locale}.json`)['web.desktop_required']);
+    }
+});
 
 // Catalog text must not introduce destinations absent from the source message.
 // Include bare domains and normalize full-width ASCII used to disguise addresses.

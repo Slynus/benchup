@@ -76,8 +76,9 @@ impl BenchUpApp {
     // Run after dialogs and viewport input, so capture reflects the final state
     // of the frame. Capture itself is transient, never a saved user preference.
     pub(super) fn sync_walk_cursor(&mut self, ctx: &egui::Context) {
-        let enabled = self.tool == Tool::Walk && !self.walk_input_blocked(ctx);
-        let placed = self.tool == Tool::Walk && self.walk.person.is_some();
+        let active = self.main_section.has_modeling_tools() && self.tool == Tool::Walk;
+        let enabled = active && !self.walk_input_blocked(ctx);
+        let placed = active && self.walk.person.is_some();
         #[cfg(not(target_arch = "wasm32"))]
         if enabled && placed {
             if self.walk.cursor_context.is_none() {
@@ -103,7 +104,7 @@ impl BenchUpApp {
             // values do not change. Publish only transitions, so ordinary
             // editor frames do not repeatedly release capture or unlock keys.
             for (key, enabled) in [
-                ("data-walk-active", self.tool == Tool::Walk),
+                ("data-walk-active", active),
                 ("data-walk-input-enabled", enabled),
                 ("data-walk-placed", placed),
             ] {
@@ -137,7 +138,6 @@ impl BenchUpApp {
             || self.account.open
             || self.object_creation.is_some()
             || self.object_rename.is_some()
-            || self.viewports.renaming.is_some()
             || self.text_editor.is_some()
             || self.joinery.open
             || self.fasteners.open

@@ -10,9 +10,19 @@ pub const GREEN: Color32 = Color32::from_rgb(78, 120, 91);
 
 const PREFERENCE_KEY: &str = "benchup.theme.v1";
 const PROJECT_TITLE_FONT: &str = "benchup.project-title.extra-bold";
+const SIDEBAR_TITLE_FONT: &str = "benchup.sidebar-title";
+const ROBOTO_FONT: &str = "benchup.roboto";
 
 pub fn project_title_font() -> FontFamily {
     FontFamily::Name(PROJECT_TITLE_FONT.into())
+}
+
+pub(crate) fn sidebar_title_font(style: &egui::Style) -> FontId {
+    style
+        .text_styles
+        .get(&TextStyle::Name(SIDEBAR_TITLE_FONT.into()))
+        .cloned()
+        .unwrap_or_else(|| TextStyle::Button.resolve(style))
 }
 
 // UI colors are independent of the colors used for model geometry and inference.
@@ -42,16 +52,16 @@ impl Palette {
     fn new(dark: bool) -> Self {
         if dark {
             Self {
-                ink: Color32::from_rgb(229, 234, 226),
-                accent: Color32::from_rgb(246, 142, 125),
-                muted: Color32::from_rgb(163, 175, 163),
-                border: Color32::from_rgb(65, 77, 67),
-                paper: Color32::from_rgb(30, 37, 32),
-                canvas: Color32::from_rgb(39, 47, 41),
-                surface: Color32::from_rgb(35, 43, 37),
-                green: Color32::from_rgb(143, 187, 151),
-                hovered: Color32::from_rgb(51, 64, 53),
-                selected: Color32::from_rgb(83, 49, 41),
+                ink: Color32::from_rgb(235, 230, 219),
+                accent: Color32::from_rgb(255, 124, 97),
+                muted: Color32::from_rgb(169, 163, 150),
+                border: Color32::from_rgb(55, 53, 47),
+                paper: Color32::from_rgb(39, 38, 34),
+                canvas: Color32::from_rgb(31, 30, 27),
+                surface: Color32::from_rgb(39, 38, 34),
+                green: Color32::from_rgb(146, 201, 161),
+                hovered: Color32::from_rgb(44, 43, 38),
+                selected: Color32::from_rgb(61, 42, 38),
             }
         } else {
             Self {
@@ -168,7 +178,7 @@ pub fn apply(ctx: &egui::Context) {
         egui::FontData::from_static(include_bytes!("../../../assets/fonts/NotoSansSC-Regular.otf")).into(),
     );
     fonts.font_data.insert(
-        "benchup.roboto".into(),
+        ROBOTO_FONT.into(),
         egui::FontData::from_static(include_bytes!("../../../assets/fonts/Roboto[wdth,wght].ttf")).into(),
     );
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
@@ -176,11 +186,17 @@ pub fn apply(ctx: &egui::Context) {
             .families
             .entry(family)
             .or_default()
-            .extend(["benchup.chinese".into(), "benchup.roboto".into()]);
+            .extend(["benchup.chinese".into(), ROBOTO_FONT.into()]);
     }
     let mut title_fonts = fonts.families[&FontFamily::Proportional].clone();
     title_fonts.insert(0, PROJECT_TITLE_FONT.into());
     fonts.families.insert(project_title_font(), title_fonts);
+    let mut sidebar_fonts = fonts.families[&FontFamily::Proportional].clone();
+    sidebar_fonts.retain(|font| font != ROBOTO_FONT);
+    sidebar_fonts.insert(0, ROBOTO_FONT.into());
+    fonts
+        .families
+        .insert(FontFamily::Name(SIDEBAR_TITLE_FONT.into()), sidebar_fonts);
     ctx.set_fonts(fonts);
     ctx.set_style_of(egui::Theme::Light, style(false));
     ctx.set_style_of(egui::Theme::Dark, style(true));
@@ -216,9 +232,12 @@ fn style(dark: bool) -> egui::Style {
         egui::Visuals::light()
     };
     visuals.override_text_color = Some(colors.ink);
+    if dark {
+        visuals.weak_text_color = Some(colors.muted);
+    }
     visuals.panel_fill = colors.paper;
     visuals.window_fill = colors.paper;
-    visuals.faint_bg_color = colors.canvas;
+    visuals.faint_bg_color = if dark { colors.hovered } else { colors.canvas };
     visuals.extreme_bg_color = colors.surface;
     visuals.selection.bg_fill = colors.selected;
     visuals.selection.stroke = Stroke::new(1., colors.accent);
@@ -245,6 +264,10 @@ fn style(dark: bool) -> egui::Style {
     style.text_styles.insert(
         TextStyle::Button,
         FontId::new(13., FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        TextStyle::Name(SIDEBAR_TITLE_FONT.into()),
+        FontId::new(13., FontFamily::Name(SIDEBAR_TITLE_FONT.into())),
     );
     style
         .text_styles

@@ -15,7 +15,7 @@ pub(super) use outliner::OutlinerCache;
 
 #[path = "inspector_docking.rs"]
 mod docking;
-pub(super) use docking::InspectorLayout;
+pub(super) use docking::{InspectorLayout, InspectorSide};
 
 const ORDER_PREFERENCE_KEY: &str = "benchup.inspector-order.v1";
 
@@ -61,8 +61,9 @@ pub(super) struct InspectorPreferences {
     general: settings::GeneralSettings,
     visible: bool,
     width: f32,
-    tool_rail_width: f32,
     docking: Option<docking::DockLayout>,
+    left_width: f32,
+    left_docking: Option<docking::DockLayout>,
     component_filter: String,
     outliner_filter: String,
     shortcut_filter: String,
@@ -73,7 +74,12 @@ pub(super) struct InspectorPreferences {
     orbit_origin: OrbitOrigin,
     tool_rail_order: Vec<Tool>,
     tool_rail_order_revision: u32,
-    tool_rail_separators: Vec<usize>,
+    #[serde(
+        default,
+        with = "rail_separator_slots",
+        skip_serializing_if = "Option::is_none"
+    )]
+    tool_rail_separators: Option<Vec<usize>>,
     snapping: Option<SnappingPreferences>,
     cutting_plan: CuttingPlanPreferences,
     time_estimates: time_estimates::Settings,
@@ -81,11 +87,11 @@ pub(super) struct InspectorPreferences {
     router_rates: time_estimates::RouterRates,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
+    sketch_stock_id: Option<benchup_core::MaterialId>,
     wood_type_filters: std::collections::BTreeMap<String, String>,
     last_seen_release_notes: Option<String>,
     display: Option<DisplaySettings>,
     camera: Option<CameraPreferences>,
-    viewports: viewports::Preferences,
     screenshot: crate::screenshots::Settings,
     recent_projects: Vec<projects::RecentProject>,
     import_format: String,
@@ -95,6 +101,25 @@ pub(super) struct InspectorPreferences {
     scroll_positions: std::collections::BTreeMap<String, [f32; 2]>,
     modal_sizes: std::collections::BTreeMap<String, [f32; 2]>,
     agent_setup_tab: agent_link::SetupTab,
+    main_section: MainSection,
+}
+
+// Keep the saved list format while distinguishing an omitted field from an empty list.
+mod rail_separator_slots {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        slots: &Option<Vec<usize>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        slots.as_deref().unwrap_or_default().serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Vec<usize>>, D::Error> {
+        Vec::deserialize(deserializer).map(Some)
+    }
 }
 
 impl Default for InspectorPreferences {
@@ -110,8 +135,9 @@ impl Default for InspectorPreferences {
             general: Default::default(),
             visible: true,
             width: 300.,
-            tool_rail_width: 76.,
             docking: None,
+            left_width: 300.,
+            left_docking: None,
             component_filter: String::new(),
             outliner_filter: String::new(),
             shortcut_filter: String::new(),
@@ -122,7 +148,7 @@ impl Default for InspectorPreferences {
             orbit_origin: OrbitOrigin::default(),
             tool_rail_order: Tool::RAIL.to_vec(),
             tool_rail_order_revision: 0,
-            tool_rail_separators: Vec::new(),
+            tool_rail_separators: None,
             snapping: None,
             cutting_plan: CuttingPlanPreferences::default(),
             time_estimates: Default::default(),
@@ -130,11 +156,11 @@ impl Default for InspectorPreferences {
             router_rates: Default::default(),
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
+            sketch_stock_id: None,
             wood_type_filters: Default::default(),
             last_seen_release_notes: None,
             display: None,
             camera: None,
-            viewports: viewports::Preferences::default(),
             screenshot: Default::default(),
             recent_projects: Vec::new(),
             import_format: "skp".into(),
@@ -144,6 +170,7 @@ impl Default for InspectorPreferences {
             scroll_positions: Default::default(),
             modal_sizes: Default::default(),
             agent_setup_tab: Default::default(),
+            main_section: MainSection::default(),
         }
     }
 }
@@ -157,6 +184,7 @@ struct ToolPreferences {
     drawing: Tool,
     measurement: Tool,
     solid: Tool,
+    advanced: Tool,
     polygon_sides: usize,
     push_pull_new_faces: bool,
     move_copy: bool,
@@ -179,6 +207,35 @@ mod guide_preference_tests {
         fn set_string(&mut self, key: &str, value: String) { self.values.insert(key.into(), value); }
         fn remove_string(&mut self, key: &str) { self.values.remove(key); }
         fn flush(&mut self) { self.flushed = true; }
+    }
+
+    #[test]
+    fn main_section_defaults_and_persists_without_model_edits() {
+        #[derive(serde::Deserialize)]
+        struct SavedSelection {
+            main_section: MainSection,
+        }
+
+        let legacy: InspectorPreferences = serde_json::from_str(r#"{"preparation_menu_open":true}"#).unwrap();
+        assert_eq!(legacy.main_section, MainSection::Design);
+
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        assert_eq!(app.main_section, MainSection::Design);
+        for section in [MainSection::CutList, MainSection::Design] {
+            app.main_section = section;
+            storage.flushed = false;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.dirty_since.is_none());
+            let saved: SavedSelection = eframe::get_value(&storage, PREFERENCE_KEY).unwrap();
+            assert_eq!(saved.main_section, section);
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.main_section, section);
+        }
     }
 
     #[test]
@@ -249,7 +306,10 @@ mod guide_preference_tests {
     #[test]
     fn tool_rail_separators_default_and_restore_without_model_edits() {
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
-        assert!(legacy.tool_rail_separators.is_empty());
+        assert!(legacy.tool_rail_separators.is_none());
+        let legacy_with_width: InspectorPreferences =
+            serde_json::from_str(r#"{"tool_rail_width":148,"tool_rail_separators":[]}"#).unwrap();
+        assert_eq!(legacy_with_width.tool_rail_separators, Some(Vec::new()));
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let mut storage = Storage::default();
@@ -303,7 +363,7 @@ mod guide_preference_tests {
         let ctx = egui::Context::default();
         let mut storage = Storage::default();
         let preferences = InspectorPreferences {
-            tool_rail_separators: vec![Tool::RAIL.len() + 1, 2, 0, 2, usize::MAX],
+            tool_rail_separators: Some(vec![Tool::RAIL.len() + 1, 2, 0, 2, usize::MAX]),
             ..Default::default()
         };
         eframe::set_value(&mut storage, PREFERENCE_KEY, &preferences);
@@ -313,19 +373,38 @@ mod guide_preference_tests {
     }
 
     #[test]
-    fn tool_rail_width_defaults_and_saves_without_model_edits() {
-        let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
-        assert_eq!(legacy.tool_rail_width, 76.);
+    fn hiding_erase_preserves_saved_tool_order_and_separator_boundaries() {
+        use eframe::Storage as _;
+
         let ctx = egui::Context::default();
-        let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let mut storage = Storage::default();
-        app.tool_rail_width = 148.;
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        storage.set_string(
+            PREFERENCE_KEY,
+            "(tool_rail_order:[line,erase,select,orbit],tool_rail_order_revision:2,tool_rail_separators:[1,2,3,4])".to_owned(),
+        );
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(
+            &app.tool_rail_order[..4],
+            &[Tool::Line, Tool::Select, Tool::Sketch, Tool::Orbit]
+        );
+        assert!(!app.tool_rail_order.contains(&Tool::Erase));
+        assert_eq!(app.tool_rail_separators, vec![1, 3, 4]);
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
         assert!(!app.project.modified);
+
         let mut restored = BenchUpApp::with_document(Document::default(), None, true);
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
-        assert_eq!(restored.tool_rail_width, 148.);
+        assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+        assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+
+        storage.set_string(
+            PREFERENCE_KEY,
+            "(tool_rail_order:[line,erase,select,orbit])".to_owned(),
+        );
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.tool_rail_separators, tool_rail::DEFAULT_SEPARATORS);
     }
 
     #[test]
@@ -355,6 +434,50 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn scale_and_offset_move_into_the_saved_advanced_slot() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let legacy = InspectorPreferences {
+            tool_rail_order: vec![
+                Tool::Offset, Tool::Move, Tool::FollowMe, Tool::Scale, Tool::Select,
+            ],
+            tool_rail_order_revision: 2,
+            tool_rail_separators: Some(vec![1, 3, 4, 5]),
+            tools: ToolPreferences { active: Tool::Scale, ..Default::default() },
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(
+            &app.tool_rail_order[..3],
+            &[Tool::Move, Tool::FollowMe, Tool::Select]
+        );
+        assert!(!app.tool_rail_order.contains(&Tool::Scale));
+        assert!(!app.tool_rail_order.contains(&Tool::Offset));
+        assert_eq!(app.tool_rail_separators, vec![0, 2, 4]);
+        assert_eq!(app.tool, Tool::Scale);
+        assert_eq!(app.advanced_tool, Tool::Scale);
+
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        for tool in [Tool::Offset, Tool::Scale] {
+            storage.flushed = false;
+            app.set_tool(tool);
+            app.set_tool(Tool::Select);
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.doc.history.is_empty());
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.tool, Tool::Select);
+            assert_eq!(restored.advanced_tool, tool);
+            assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+            assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+        }
+    }
+
+    #[test]
     fn tool_rail_order_defaults_normalizes_and_persists_without_model_edits() {
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.tool_rail_order, Tool::RAIL.to_vec());
@@ -379,64 +502,50 @@ mod guide_preference_tests {
     }
 
     #[test]
-    fn wood_tools_move_to_bottom_once_and_remain_reorderable() {
+    fn hiding_paint_and_wood_tools_preserves_saved_order_and_separators() {
         let ctx = egui::Context::default();
-        let mut storage = Storage::default();
-        let mut legacy = InspectorPreferences::default();
-        legacy.tool_rail_order = Tool::RAIL.iter().rev().copied().collect();
-        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
-        let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        app.restore_inspector_preferences(&ctx, Some(&storage));
-        assert_eq!(&app.tool_rail_order[app.tool_rail_order.len() - 3..], &[Tool::Router, Tool::WoodGlue, Tool::FollowMe]);
-        app.reorder_rail_tool(Tool::Router, 0);
-        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
-        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
-        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
-        assert_eq!(restored.tool_rail_order[0], Tool::Router);
-        assert!(!restored.project.modified);
-    }
-
-    #[test]
-    fn separate_wood_slots_preserve_their_saved_positions() {
-        for saved in [
-            vec![Tool::WoodGlue, Tool::Move, Tool::Router, Tool::Select],
-            vec![Tool::Router, Tool::Move, Tool::WoodGlue, Tool::Select],
+        for (order, separators) in [
+            // Older layouts used Router as the shared Wood slot.
+            (
+                vec![Tool::Move, Tool::Router, Tool::Select, Tool::FollowMe],
+                vec![1, 2, 4],
+            ),
+            (
+                vec![
+                    Tool::Move, Tool::WoodGlue, Tool::Paint, Tool::Select,
+                    Tool::Router, Tool::FollowMe,
+                ],
+                vec![1, 3, 6],
+            ),
         ] {
-            let normalized = normalized_tool_rail_order(&saved);
-            assert_eq!(&normalized[..saved.len()], saved.as_slice());
-            assert_eq!(normalized.len(), Tool::RAIL.len());
-        }
-    }
+            let mut storage = Storage::default();
+            let preferences = InspectorPreferences {
+                tool_rail_order: order,
+                tool_rail_order_revision: 2,
+                tool_rail_separators: Some(separators),
+                ..Default::default()
+            };
+            eframe::set_value(&mut storage, PREFERENCE_KEY, &preferences);
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&ctx, Some(&storage));
+            assert_eq!(
+                &app.tool_rail_order[..4],
+                &[Tool::Move, Tool::Select, Tool::Sketch, Tool::FollowMe]
+            );
+            for tool in [Tool::Paint, Tool::WoodGlue, Tool::Router] {
+                assert!(!app.tool_rail_order.contains(&tool));
+            }
+            assert_eq!(app.tool_rail_separators, vec![1, 4]);
 
-    #[test]
-    fn grouped_wood_preferences_expand_in_place_and_save_without_model_edits() {
-        let ctx = egui::Context::default();
-        let mut storage = Storage::default();
-        let grouped = InspectorPreferences {
-            tool_rail_order: vec![Tool::Move, Tool::Router, Tool::Select, Tool::FollowMe],
-            tool_rail_separators: vec![1, 2, 4],
-            tool_rail_order_revision: 2,
-            ..Default::default()
-        };
-        // The removed group choice remains accepted as an unknown legacy field.
-        let mut legacy = serde_json::to_value(&grouped).unwrap();
-        legacy["tools"]["wood"] = serde_json::json!("wood_glue");
-        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
-        let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        app.restore_inspector_preferences(&ctx, Some(&storage));
-        assert_eq!(&app.tool_rail_order[..5], &[Tool::Move, Tool::Router, Tool::WoodGlue, Tool::Select, Tool::FollowMe]);
-        assert_eq!(app.tool_rail_separators, vec![1, 3, 5]);
-        app.reorder_rail_tool(Tool::WoodGlue, 0);
-        app.set_tool(Tool::WoodGlue);
-        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
-        assert!(storage.flushed);
-        assert!(!app.project.modified);
-        assert!(app.dirty_since.is_none());
-        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
-        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
-        assert_eq!(restored.tool, Tool::WoodGlue);
-        assert_eq!(restored.tool_rail_order, app.tool_rail_order);
-        assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+            app.reorder_rail_tool(Tool::FollowMe, 0);
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+            assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+        }
     }
 
     #[test]
@@ -476,6 +585,36 @@ mod guide_preference_tests {
         restored.replace_project(Document::default(), None, &restored_ctx);
         assert_eq!(restored.images.preferences, app.images.preferences);
         assert!(restored.doc.model.reference_images.is_empty());
+    }
+
+    #[test]
+    fn sketch_migrates_out_of_line_and_remembers_its_own_position() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let legacy = InspectorPreferences {
+            tool_rail_order: vec![Tool::Orbit, Tool::Select, Tool::Line],
+            tool_rail_order_revision: 2,
+            tool_rail_separators: Some(vec![2]),
+            tools: ToolPreferences { active: Tool::Sketch, drawing: Tool::Sketch, ..Default::default() },
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(app.tool, Tool::Sketch);
+        assert_eq!(app.drawing_tool, Tool::Line);
+        assert_eq!(&app.tool_rail_order[..4], &[Tool::Orbit, Tool::Select, Tool::Sketch, Tool::Line]);
+        assert_eq!(app.tool_rail_separators, vec![3]);
+
+        app.reorder_rail_tool(Tool::Sketch, 0);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.tool_rail_order[0], Tool::Sketch);
+        assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+        assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
     }
 
     #[test]
@@ -627,6 +766,47 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn measure_gets_its_own_slot_and_remembers_a_custom_position() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let legacy = InspectorPreferences {
+            tool_rail_order: vec![Tool::Dimensions, Tool::Orbit, Tool::Select],
+            tool_rail_order_revision: 2,
+            tool_rail_separators: Some(vec![0, 1, 3]),
+            tools: ToolPreferences {
+                active: Tool::TapeMeasure,
+                measurement: Tool::TapeMeasure,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(app.tool, Tool::TapeMeasure);
+        assert_eq!(app.measurement_tool, Tool::Dimensions);
+        assert_eq!(
+            &app.tool_rail_order[..5],
+            &[Tool::TapeMeasure, Tool::Dimensions, Tool::Orbit, Tool::Select, Tool::Sketch]
+        );
+        assert_eq!(app.tool_rail_separators, vec![0, 2, 5]);
+
+        app.reorder_rail_tool(Tool::TapeMeasure, Tool::RAIL.len());
+        app.set_tool(Tool::Protractor);
+        app.set_tool(Tool::TapeMeasure);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.tool_rail_order.last(), Some(&Tool::TapeMeasure));
+        assert_eq!(restored.tool_rail_order, app.tool_rail_order);
+        assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
+        assert_eq!(restored.tool, Tool::TapeMeasure);
+        assert_eq!(restored.measurement_tool, Tool::Protractor);
+    }
+
+    #[test]
     fn guide_mode_defaults_and_saves_immediately_without_a_model_edit() {
         let older: ToolPreferences = serde_json::from_str(r#"{"measurement":"tape_measure"}"#).unwrap();
         assert!(older.create_guides);
@@ -659,6 +839,7 @@ impl Default for ToolPreferences {
             drawing: Tool::Line,
             measurement: Tool::Dimensions,
             solid: Tool::Union,
+            advanced: Tool::FollowMe,
             polygon_sides: 6,
             push_pull_new_faces: false,
             move_copy: false,
@@ -677,6 +858,7 @@ impl ToolPreferences {
             drawing: app.drawing_tool,
             measurement: app.measurement_tool,
             solid: app.solid_tool,
+            advanced: app.advanced_tool,
             polygon_sides: app.polygon_sides,
             push_pull_new_faces: app.push_pull_new_faces,
             move_copy: app.move_copy,
@@ -706,6 +888,11 @@ impl ToolPreferences {
             self.solid
         } else {
             defaults.solid
+        };
+        app.advanced_tool = if Tool::ADVANCED.contains(&self.advanced) {
+            self.advanced
+        } else {
+            defaults.advanced
         };
         app.polygon_sides = self.polygon_sides.clamp(3, 64);
         // This resets transient state without executing the tool (solid tools
@@ -987,8 +1174,11 @@ impl BenchUpApp {
             .and_then(|storage| crate::identity::preference_value::<InspectorPreferences>(storage, PREFERENCE_KEY));
         let first_launch = saved_preferences.is_none();
         let mut preferences = saved_preferences.unwrap_or_default();
-        self.inspector_layout =
-            InspectorLayout::restore(preferences.docking.as_ref(), &self.inspector_order);
+        self.inspector_layout = InspectorLayout::restore(
+            preferences.docking.as_ref(),
+            preferences.left_docking.as_ref(),
+            &self.inspector_order,
+        );
         self.inspector_order = self.inspector_layout.order();
         for position in preferences.scroll_positions.values_mut() {
             *position = valid_scroll_position(*position);
@@ -998,33 +1188,63 @@ impl BenchUpApp {
         self.account.menu_open = preferences.account_menu_open;
         self.general_settings = preferences.general.clone();
         self.agent_link.setup_tab = preferences.agent_setup_tab;
+        self.main_section = if preferences.main_section.enabled() {
+            preferences.main_section
+        } else {
+            MainSection::default()
+        };
         if first_launch {
             self.general_settings.language = detect_language().into();
         }
         self.general_settings.normalize();
         benchup_core::i18n::set_language(&self.general_settings.language);
         preferences.tools.restore(self);
+        self.sketch_stock_id = preferences.sketch_stock_id;
         self.orbit_origin = preferences.orbit_origin;
         self.follow_me.preferences = follow_me::Preferences {
             roll: if preferences.follow_me.roll.is_finite() { preferences.follow_me.roll.clamp(-180., 180.) } else { 0. },
             reverse: preferences.follow_me.reverse,
         };
-        self.tool_rail_order = normalized_tool_rail_order(&preferences.tool_rail_order);
-        // Expanding a saved Wood group inserts Glue after Router. Keep any
-        // separator after the group after both of its now-independent tools.
-        let inserted_glue = (preferences.tool_rail_order.contains(&Tool::Router)
-            && !preferences.tool_rail_order.contains(&Tool::WoodGlue))
-            .then(|| self.tool_rail_order.iter().position(|tool| *tool == Tool::WoodGlue).unwrap());
-        self.tool_rail_separators = preferences.tool_rail_separators.iter().copied()
-            .map(|slot| slot + usize::from(inserted_glue.is_some_and(|index| slot >= index)))
-            .filter(|&slot| slot <= self.tool_rail_order.len()).collect();
+        let mut order = preferences.tool_rail_order.clone();
+        let mut separators = preferences.tool_rail_separators.clone();
+        // Introduce each new slot beside its neighbor in older layouts. A separator
+        // before or after the old neighbor stays on the same side of the pair.
+        for (new_tool, neighbor, after_neighbor) in [
+            (Tool::Sketch, Tool::Select, true),
+            (Tool::TapeMeasure, Tool::Dimensions, false),
+        ] {
+            if !order.contains(&new_tool)
+                && let Some(index) = order.iter().position(|&tool| tool == neighbor)
+            {
+                order.insert(index + usize::from(after_neighbor), new_tool);
+                if let Some(boundaries) = &mut separators {
+                    for boundary in boundaries {
+                        if *boundary > index {
+                            *boundary = boundary.saturating_add(1);
+                        }
+                    }
+                }
+            }
+        }
+        self.tool_rail_order = normalized_tool_rail_order(&order);
+        // Removing standalone slots shifts each saved boundary past them.
+        let removed_slots: Vec<_> = order
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tool)| (!Tool::RAIL.contains(tool)).then_some(index))
+            .collect();
+        self.tool_rail_separators = match &separators {
+            Some(saved) => saved
+                .iter()
+                .copied()
+                .map(|slot| slot - removed_slots.iter().filter(|&&index| index < slot).count())
+                .filter(|&slot| slot <= self.tool_rail_order.len())
+                .collect(),
+            None => tool_rail::DEFAULT_SEPARATORS.to_vec(),
+        };
         self.tool_rail_separators.sort_unstable();
         self.tool_rail_separators.dedup();
-        // Apply the new bottom placement once, preserving subsequent user reordering.
-        if preferences.tool_rail_order_revision < 1 {
-            self.tool_rail_order.retain(|tool| !matches!(tool, Tool::Router | Tool::WoodGlue));
-            self.tool_rail_order.extend([Tool::Router, Tool::WoodGlue]);
-        }
+        // Keep the Advanced slot at the end of layouts saved before it was added.
         if preferences.tool_rail_order_revision < 2 {
             self.tool_rail_order.retain(|tool| *tool != Tool::FollowMe);
             self.tool_rail_order.push(Tool::FollowMe);
@@ -1058,16 +1278,15 @@ impl BenchUpApp {
         self.stock_material_filter = preferences.stock_material_filter.clone();
         self.wood_type_filters = preferences.wood_type_filters.clone();
         self.inspector = preferences.visible;
-        self.inspector_width = if preferences.width.is_finite() {
-            preferences.width.clamp(260., 2000.)
-        } else {
-            300.
+        let restore_width = |width: f32| {
+            if width.is_finite() {
+                width.clamp(MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH)
+            } else {
+                300.
+            }
         };
-        self.tool_rail_width = if preferences.tool_rail_width.is_finite() {
-            preferences.tool_rail_width.clamp(76., 320.)
-        } else {
-            76.
-        };
+        self.inspector_width = restore_width(preferences.width);
+        self.left_inspector_width = restore_width(preferences.left_width);
         self.component_filter = preferences.component_filter.clone();
         self.outliner_filter = preferences.outliner_filter.clone();
         self.shortcut_filter = preferences.shortcut_filter.clone();
@@ -1108,11 +1327,6 @@ impl BenchUpApp {
         if let Some(camera) = &preferences.camera {
             camera.restore(&mut self.doc.camera);
         }
-        self.viewports = viewports::Workspace::restore(
-            &preferences.viewports,
-            &mut self.doc.camera,
-            &self.doc.viewport_cameras,
-        );
         if self.tool == Tool::Walk {
             self.walk.original_camera = Some(self.doc.camera.clone());
         }
@@ -1142,6 +1356,18 @@ impl BenchUpApp {
     }
 
     fn current_inspector_preferences(&self, ctx: &egui::Context) -> InspectorPreferences {
+        // Capture the default docks even before the inspector first renders.
+        let initial_layout;
+        let layout = if self.inspector_layout.left_dock.is_some() {
+            &self.inspector_layout
+        } else {
+            initial_layout = InspectorLayout::restore(
+                self.inspector_layout.dock.as_ref(),
+                None,
+                &self.inspector_order,
+            );
+            &initial_layout
+        };
         InspectorPreferences {
             joinery: self.joinery.clone(),
             router: self.router,
@@ -1153,13 +1379,9 @@ impl BenchUpApp {
             general: self.general_settings.clone(),
             visible: self.inspector,
             width: self.inspector_width,
-            tool_rail_width: self.tool_rail_width,
-            // Capture the effective layout even before the inspector first renders.
-            docking: InspectorLayout::restore(
-                self.inspector_layout.dock.as_ref(),
-                &self.inspector_order,
-            )
-            .dock,
+            docking: layout.dock.clone(),
+            left_width: self.left_inspector_width,
+            left_docking: layout.left_dock.clone(),
             component_filter: self.component_filter.clone(),
             outliner_filter: self.outliner_filter.clone(),
             shortcut_filter: self.shortcut_filter.clone(),
@@ -1169,8 +1391,8 @@ impl BenchUpApp {
             tools: ToolPreferences::capture(self),
             orbit_origin: self.orbit_origin,
             tool_rail_order: self.tool_rail_order.clone(),
-            tool_rail_order_revision: 2,
-            tool_rail_separators: self.tool_rail_separators.clone(),
+            tool_rail_order_revision: 3,
+            tool_rail_separators: Some(self.tool_rail_separators.clone()),
             snapping: Some(SnappingPreferences {
                 geometry: true,
                 edges: self.doc.snap_to_geometry && self.snap_to_edge,
@@ -1191,11 +1413,11 @@ impl BenchUpApp {
             router_rates: self.router_rates,
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
+            sketch_stock_id: self.sketch_stock_id,
             wood_type_filters: self.wood_type_filters.clone(),
             last_seen_release_notes: self.release_notes.last_seen_version.clone(),
             display: Some(self.doc.display.clone()),
             camera: Some(CameraPreferences::capture(&self.doc.camera)),
-            viewports: self.viewports.capture(&self.doc.camera),
             screenshot: self.screenshot.settings.clone(),
             recent_projects: self.project.recent.clone(),
             import_format: self.project.import_format.clone(),
@@ -1221,6 +1443,7 @@ impl BenchUpApp {
                     .clone()
             }),
             agent_setup_tab: self.agent_link.setup_tab,
+            main_section: self.main_section,
         }
     }
 
@@ -1257,8 +1480,7 @@ impl BenchUpApp {
         {
             self.save_inspector_preferences(storage);
         }
-        // Selection alone must survive an immediate reload, without marking
-        // the model modified or waiting for the document autosave delay.
+        // Preserve selection changes immediately, even without a model edit.
         if self.sync_selection() {
             if self.dirty_since.is_some() || self.storage_recovery {self.persist();}
             else {match storage::save_selection(&self.doc) {Ok(())=>self.save_error=None,Err(error)=>self.save_error=Some(error)}}
@@ -1279,6 +1501,8 @@ pub(super) enum InspectorSection {
     TimeCostEstimates,
     Materials,
     History,
+    Appearance,
+    Router,
     // Legacy serialized section retained only to migrate saved layouts.
     Fasteners,
 }
@@ -1316,6 +1540,8 @@ pub(super) fn restore_order(
         InspectorSection::TimeCostEstimates,
         InspectorSection::Materials,
         InspectorSection::History,
+        InspectorSection::Appearance,
+        InspectorSection::Router,
     ] {
         if !order.contains(&section) {
             order.push(section);
@@ -1368,14 +1594,14 @@ mod preference_tests {
         // Select the new profile card through the UI, then save immediately
         // without any model edit or framework autosave.
         use crate::test_ui::ContextExt as _;
-        app.reveal_router_properties(&ctx);
+        app.reveal_router_section(&ctx);
         let input = |events| egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640., 1200.))),
             events,
             ..Default::default()
         };
-        let _ = ctx.run_test_ui(input(vec![]), |ui| app.router_properties(ui));
-        let output = ctx.run_test_ui(input(vec![]), |ui| app.router_properties(ui));
+        let _ = ctx.run_test_ui(input(vec![]), |ui| app.router_contents(ui));
+        let output = ctx.run_test_ui(input(vec![]), |ui| app.router_contents(ui));
         fn find_text(shape: &egui::Shape, label: &str) -> Option<Pos2> {
             match shape {
                 egui::Shape::Text(text) if text.galley.job.text == label => {
@@ -1414,7 +1640,7 @@ mod preference_tests {
                         modifiers: egui::Modifiers::NONE,
                     },
                 ]),
-                |ui| app.router_properties(ui),
+                |ui| app.router_contents(ui),
             );
         }
         assert_eq!(
@@ -1442,35 +1668,29 @@ mod preference_tests {
             benchup_core::router::Profile::None
         );
         let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-            inspector_section(ui, "Properties", "entity_info", true, |ui| {
-                app.router_properties(ui)
-            });
+            app.inspector_contents(ui, InspectorSide::Right);
         });
-        assert!(!app.current_inspector_preferences(&ctx).sections.get("router").copied().unwrap_or(false));
-        let edge = app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
-        app.selected.insert(edge);
-        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.router_properties(ui));
         assert!(!app.current_inspector_preferences(&ctx).sections["router"]);
         assert!(app.doc.model.routes.is_empty());
         assert!(!app.project.modified);
     }
 
     #[test]
-    fn nested_router_disclosure_restores_without_model_edits_or_reopening_on_startup() {
+    fn independent_inspector_disclosures_restore_without_model_edits_or_reopening_on_startup() {
         let legacy: InspectorPreferences = serde_json::from_str(r#"{"router":{"open":true}}"#).unwrap();
         assert_eq!(legacy.router, router::Preferences::default());
-        for (properties_open, router_open) in [(true, false), (true, true), (false, false)] {
+        for (properties_open, router_open) in [(true, false), (true, true), (false, false), (false, true)] {
             let ctx = egui::Context::default();
             let mut storage = SavedPreferences::default();
             let mut app = BenchUpApp::with_document(Document::default(), None, true);
             app.set_tool(Tool::Router);
-            app.reveal_router_properties(&ctx);
+            app.reveal_router_section(&ctx);
             set_section_open(&ctx, "entity_info", properties_open);
             set_section_open(&ctx, "router", router_open);
+            set_section_open(&ctx, "entity_appearance", !router_open);
             let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-                inspector_section(ui, "Properties", "entity_info", true, |ui| {
-                    app.router_properties(ui)
-                });
+                app.begin_inspector_layout(ui);
+                app.inspector_contents(ui, InspectorSide::Right);
             });
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(!app.project.modified);
@@ -1479,10 +1699,11 @@ mod preference_tests {
             let mut restored = BenchUpApp::with_document(Document::default(), None, true);
             restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
             // Rendering the normal inspector cannot force saved disclosures open.
-            restored.reveal_router_properties(&restored_ctx);
+            restored.reveal_router_section(&restored_ctx);
             let preferences = restored.current_inspector_preferences(&restored_ctx);
             assert_eq!(preferences.sections["entity_info"], properties_open);
             assert_eq!(preferences.sections["router"], router_open);
+            assert_eq!(preferences.sections["entity_appearance"], !router_open);
             assert_eq!(restored.tool, Tool::Router);
             assert!(!restored.project.modified);
         }
@@ -1675,9 +1896,10 @@ mod preference_tests {
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
-        assert_eq!(&app.inspector_order[..previous.len()], previous.as_slice());
-        assert_eq!(app.inspector_order[previous.len()], InspectorSection::History);
-        assert_eq!(app.inspector_order.last(), Some(&InspectorSection::History));
+        let mut expected = previous;
+        expected.retain(|s| *s != InspectorSection::Outliner);
+        expected.extend([InspectorSection::History, InspectorSection::Outliner]);
+        assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
         let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
             assert_eq!(restored_header_open(ui, "history", true), Some(true));
         });
@@ -1724,10 +1946,7 @@ mod preference_tests {
                         },
                     );
                     let header = panel.inner;
-                    let rect = Rect::from_center_size(
-                        egui::pos2(header.rect.right() - 22., header.rect.center().y),
-                        egui::vec2(32., 32.),
-                    );
+                    let rect = inspector_header_action_rect(header.rect);
                     let mut action = ui.new_child(
                         egui::UiBuilder::new()
                             .id_salt("test_estimate_menu")
@@ -1736,7 +1955,8 @@ mod preference_tests {
                     );
                     let clicked = egui::menu::MenuButton::from_button(
                         egui::Button::new(icons::ellipsis_atom(Palette::for_ui(&action).muted))
-                            .min_size(rect.size()),
+                            .min_size(rect.size())
+                            .sense(Sense::click_and_drag()),
                     )
                     .ui(&mut action, |ui| {
                         let _ = ui.button("PDF");
@@ -1782,7 +2002,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn outliner_search_fills_section_width_and_abuts_header() {
+    fn outliner_search_fills_section_width_below_header() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let mut header = Rect::NOTHING;
@@ -1806,7 +2026,7 @@ mod preference_tests {
             .rect;
         assert!((search.left() - header.left()).abs() <= 1.);
         assert!((search.right() - header.right()).abs() <= 1.);
-        assert!((search.top() - header.bottom()).abs() <= 1.);
+        assert!((search.top() - header.bottom() - 4.).abs() <= 1.);
     }
     use eframe::Storage;
 
@@ -2330,7 +2550,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn lone_sections_fill_the_area_stay_open_and_preserve_the_saved_disclosure() {
+    fn lone_sections_stay_open_and_preserve_the_saved_disclosure() {
         fn render(
             ctx: &egui::Context,
             size: Vec2,
@@ -2357,7 +2577,7 @@ mod preference_tests {
                         "Components",
                         "components",
                         true,
-                        fill.then_some(size),
+                        fill.then_some(size.y),
                         Some(Rect::from_min_size(Pos2::ZERO, size + Vec2::splat(48.))),
                         |ui| {
                             body_visible = true;
@@ -2371,43 +2591,40 @@ mod preference_tests {
             (body_visible, panel, header)
         }
         let ctx = egui::Context::default();
-        set_section_open(&ctx, "components", false);
+        ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
         let size = egui::vec2(320., 400.);
-        assert!(!render(&ctx, size, false, vec![]).0);
-        let (body_visible, panel, header) = render(&ctx, size, true, vec![]);
-        assert!(body_visible);
+        set_section_open(&ctx, "components", false);
+        let (visible, panel, header) = render(&ctx, size, true, vec![]);
+        assert!(visible);
         assert!((panel.size() - size).length() < 0.5, "{panel:?}");
+        let pos = header.center();
         for pressed in [true, false] {
-            assert!(
-                render(
-                    &ctx,
-                    size,
-                    true,
-                    vec![
-                        egui::Event::PointerMoved(header.center()),
-                        egui::Event::PointerButton {
-                            pos: header.center(),
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ]
-                )
-                .0
+            render(
+                &ctx,
+                size,
+                true,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
             );
         }
-        let resized = egui::vec2(260., 600.);
-        let (body_visible, panel, _) = render(&ctx, resized, true, vec![]);
+        let (body_visible, panel, _) = render(&ctx, size, true, vec![]);
         assert!(body_visible);
-        assert!((panel.size() - resized).length() < 0.5, "{panel:?}");
-        assert!(!render(&ctx, resized, false, vec![]).0);
+        assert!((panel.size() - size).length() < 0.5, "{panel:?}");
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let mut storage = SavedPreferences::default();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
         let restored_ctx = egui::Context::default();
-        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
-        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
-        assert!(!render(&restored_ctx, resized, false, vec![]).0);
+        app.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        assert!(render(&restored_ctx, size, true, vec![]).0);
+        assert!(!render(&restored_ctx, size, false, vec![]).0);
         assert!(!app.project.modified);
     }
 
@@ -2452,6 +2669,36 @@ mod preference_tests {
             assert!(!restored.project.modified);
             assert!(restored.dirty_since.is_none());
         }
+    }
+
+    #[test]
+    fn sketch_stock_choice_persists_without_a_model_edit() {
+        let defaults: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.sketch_stock_id, None);
+
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.general_settings.stock.wood = vec![stock_settings::Stock::default(), stock_settings::Stock::default()];
+        let first = app.general_settings.stock.wood[0].id;
+        let chosen = app.general_settings.stock.wood[1].id;
+        app.set_tool(Tool::Sketch);
+        assert_eq!(app.sketch_stock().unwrap().id, first);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+
+        storage.flushed = false;
+        app.sketch_stock_id = Some(chosen);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        assert!(app.doc.history.undo_label().is_none());
+
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.tool, Tool::Sketch);
+        assert_eq!(restored.sketch_stock().unwrap().id, chosen);
+        restored.general_settings.stock.wood.retain(|stock| stock.id != chosen);
+        assert_eq!(restored.sketch_stock().unwrap().id, first);
     }
 
     #[test]
@@ -2917,7 +3164,7 @@ mod preference_tests {
             );
             assert!(!restored.project.modified, "{name}");
             assert!(
-                restored.project.cut_report.is_none(),
+                restored.project.workshop_labels_selection.is_none(),
                 "restoring scope must not open a modal"
             );
             storage.flushed = false;
@@ -3189,6 +3436,7 @@ mod preference_tests {
                 drawing: Tool::Paint,
                 measurement: Tool::Line,
                 solid: Tool::Select,
+                advanced: Tool::Select,
                 polygon_sides: sides,
                 ..Default::default()
             };
@@ -3200,6 +3448,7 @@ mod preference_tests {
             assert_eq!(app.drawing_tool, Tool::Polygon);
             assert_eq!(app.measurement_tool, Tool::Dimensions);
             assert_eq!(app.solid_tool, Tool::Union);
+            assert_eq!(app.advanced_tool, Tool::FollowMe);
             assert_eq!(app.polygon_sides, expected);
         }
     }
@@ -4027,6 +4276,66 @@ mod preference_tests {
     }
 
     #[test]
+    fn environment_mode_defaults_to_plain_and_persists_without_model_edit() {
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let mut storage = SavedPreferences::default();
+        storage.set_string(
+            PREFERENCE_KEY,
+            "(display:Some((sky:false,ground:true)))".into(),
+        );
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert!(!app.doc.display.environment_horizon);
+        assert!(!app.doc.display.sky);
+        for horizon in [true, false] {
+            storage.flushed = false;
+            app.doc.display.environment_horizon = horizon;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.dirty_since.is_none());
+
+            let restored_ctx = egui::Context::default();
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+            assert_eq!(restored.doc.display.environment_horizon, horizon);
+            let mut other = Document::default();
+            other.display.environment_horizon = !horizon;
+            restored.replace_project(other, None, &restored_ctx);
+            assert_eq!(restored.doc.display.environment_horizon, horizon);
+        }
+    }
+
+    #[test]
+    fn tool_tooltip_preference_defaults_on_and_survives_reload_and_project_switch() {
+        let ctx = egui::Context::default();
+        let mut storage = SavedPreferences::default();
+        storage.set_string(PREFERENCE_KEY, "(display:Some((axes:false)))".into());
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert!(!app.doc.display.axes);
+        assert!(app.doc.display.tool_tooltips);
+
+        for enabled in [false, true] {
+            storage.flushed = false;
+            app.doc.display.tool_tooltips = enabled;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.dirty_since.is_none());
+
+            let restored_ctx = egui::Context::default();
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+            assert_eq!(restored.doc.display.tool_tooltips, enabled);
+            let mut other = Document::default();
+            other.display.tool_tooltips = !enabled;
+            restored.replace_project(other, None, &restored_ctx);
+            assert_eq!(restored.doc.display.tool_tooltips, enabled);
+        }
+    }
+
+    #[test]
     fn sidebar_preferences_save_immediately_and_restore_without_a_model_edit() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -4056,7 +4365,6 @@ mod preference_tests {
             ("fog", true),
             ("view", false),
             ("view_camera", true),
-            ("view_standard_views", true),
             ("outliner_object/42", true),
         ] {
             let id = egui::Id::unique(key);
@@ -4326,6 +4634,7 @@ mod preference_tests {
             set_section_open(&ctx, key, open);
         }
         app.inspector_order.rotate_right(1);
+        app.inspector_layout = InspectorLayout::right_only(&app.inspector_order);
         let mut storage = SavedPreferences::default();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
@@ -4491,12 +4800,13 @@ mod preference_tests {
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let restored = restore_order(Some(&storage));
         assert_eq!(&restored[..previous.len()], previous.as_slice());
-        assert_eq!(
-            restored[restored.len() - 3],
-            InspectorSection::TimeCostEstimates
-        );
-        assert_eq!(restored[restored.len() - 2], InspectorSection::Materials);
-        assert_eq!(restored.last(), Some(&InspectorSection::History));
+        assert_eq!(&restored[previous.len()..], &[
+            InspectorSection::TimeCostEstimates,
+            InspectorSection::Materials,
+            InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
+        ]);
     }
 
     #[test]
@@ -4519,6 +4829,8 @@ mod preference_tests {
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
         ];
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &original);
@@ -4612,13 +4924,14 @@ mod preference_tests {
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let restored = restore_order(Some(&storage));
         assert_eq!(&restored[..previous.len()], previous.as_slice());
-        assert_eq!(restored[previous.len()], InspectorSection::Units);
-        assert_eq!(
-            restored[restored.len() - 3],
-            InspectorSection::TimeCostEstimates
-        );
-        assert_eq!(restored[restored.len() - 2], InspectorSection::Materials);
-        assert_eq!(restored.last(), Some(&InspectorSection::History));
+        assert_eq!(&restored[previous.len()..], &[
+            InspectorSection::Units,
+            InspectorSection::TimeCostEstimates,
+            InspectorSection::Materials,
+            InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
+        ]);
     }
 
     #[test]
@@ -4634,10 +4947,10 @@ mod preference_tests {
                 },
                 |ui| {
                     ui.set_width(400.);
-                    let origin = ui.next_widget_position() + egui::vec2(2., 2.);
-                    let height = (ui.text_style_height(&egui::TextStyle::Button) + 14.)
-                        .max(32.);
-                    header = Rect::from_min_size(origin, egui::vec2(396., height));
+                    let origin = ui.next_widget_position();
+                    let height =
+                        (ui.text_style_height(&egui::TextStyle::Button) + 16.).max(36.);
+                    header = Rect::from_min_size(origin, egui::vec2(400., height));
                     removed = inspector_section_with_remove(ui, "80 grit", KEY, |ui| {
                         ui.text_label("Sanding controls");
                     });
@@ -4681,7 +4994,7 @@ mod preference_tests {
         };
         assert!(open(&ctx));
         // Arrow, title, and blank header space each toggle exactly once.
-        for x in [10., 60., 240.] {
+        for x in [10., 60., 240., header.width() - HEADER_CHEVRON_WIDTH / 2.] {
             let pos = egui::pos2(header.left() + x, header.center().y);
             assert!(!click(&ctx, pos));
             assert!(!open(&ctx));
@@ -4690,10 +5003,7 @@ mod preference_tests {
         }
         assert!(click(
             &ctx,
-            egui::pos2(
-                header.right() - 22.,
-                header.center().y,
-            ),
+            inspector_header_action_rect(header).center(),
         ));
         assert!(open(&ctx));
         click(&ctx, header.center());
@@ -4868,6 +5178,8 @@ mod preference_tests {
                 InspectorSection::TimeCostEstimates,
                 InspectorSection::Materials,
                 InspectorSection::History,
+                InspectorSection::Appearance,
+                InspectorSection::Router,
             ]
         );
     }
@@ -4889,11 +5201,16 @@ mod preference_tests {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
-        assert_eq!(&app.inspector_order[..previous.len()], previous.as_slice());
-        assert_eq!(
-            app.inspector_order.get(previous.len()),
-            Some(&InspectorSection::Materials)
-        );
+        let mut expected = previous;
+        expected.retain(|s| *s != InspectorSection::Outliner);
+        expected.extend([
+            InspectorSection::Materials,
+            InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
+            InspectorSection::Outliner,
+        ]);
+        assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
 
         // Older preferences have no disclosure entry, so Materials starts collapsed.
         let id = egui::Id::unique("materials_default");
@@ -4987,6 +5304,29 @@ mod preference_tests {
     }
 
     #[test]
+    fn preferences_with_retired_view_layout_keep_the_camera_and_inspector_width() {
+        let mut storage = SavedPreferences::default();
+        storage.set_string(PREFERENCE_KEY, r#"(
+            width: 372.0,
+            camera: Some((yaw: 0.5, pitch: 0.25)),
+            viewports: (
+                layout: Split(id: 2, horizontal: true, ratio: 0.5,
+                    first: Pane(id: 0, tabs: [0], selected: 0),
+                    second: Pane(id: 1, tabs: [1], selected: 1)),
+                active: 1,
+                names: {1: "Plan"},
+            ),
+        )"#.into());
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let ctx = egui::Context::default();
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(app.inspector_width, 372.);
+        assert_eq!((app.doc.camera.yaw, app.doc.camera.pitch), (0.5, 0.25));
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(!storage.get_string(PREFERENCE_KEY).unwrap().contains("viewports:"));
+    }
+
+    #[test]
     fn view_preferences_restore_groups_without_copying_another_models_framing() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -5000,7 +5340,6 @@ mod preference_tests {
         for (key, open) in [
             ("view", false),
             ("view_camera", true),
-            ("view_standard_views", true),
         ] {
             set_section_open(&ctx, key, open);
         }
@@ -5024,10 +5363,6 @@ mod preference_tests {
             ui.push_id("floating_view", |ui| {
                 assert_eq!(restored_header_open(ui, "view", true), Some(false));
                 assert_eq!(restored_header_open(ui, "view_camera", false), Some(true));
-                assert_eq!(
-                    restored_header_open(ui, "view_standard_views", false),
-                    Some(true)
-                );
             });
         });
         let mut preferences = refreshed.current_inspector_preferences(&refreshed_ctx);
@@ -5074,10 +5409,11 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 10;
+    pub(super) const COUNT: usize = 12;
 
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::EntityInfo,
+        Self::Appearance,
         Self::Outliner,
         Self::Units,
         Self::Components,
@@ -5087,6 +5423,7 @@ impl InspectorSection {
         Self::TimeCostEstimates,
         Self::Materials,
         Self::History,
+        Self::Router,
     ];
 
     fn default_open(self) -> bool {
@@ -5104,6 +5441,8 @@ impl InspectorSection {
             Self::Units => tr!("sidebar.units"),
             Self::TimeCostEstimates => tr!("sidebar.time_cost_estimates"),
             Self::Materials => tr!("sidebar.materials"),
+            Self::Appearance => tr!("app.appearance"),
+            Self::Router => tr!("router.router"),
             Self::History => tr!("sidebar.history"),
             Self::Fasteners => tr!("sidebar.automatic_fasteners"),
         }
@@ -5121,6 +5460,8 @@ impl InspectorSection {
             Self::TimeCostEstimates => "time_cost_estimates",
             Self::Materials => "materials",
             Self::History => "history",
+            Self::Appearance => "entity_appearance",
+            Self::Router => "router",
             Self::Fasteners => "connections/fasteners",
         }
     }
@@ -5246,193 +5587,139 @@ fn face_style_picker(ui: &mut egui::Ui, current: &mut FaceStyle) {
     });
 }
 
-fn inspector_icon_color(ui: &egui::Ui, id: &str) -> Color32 {
-    // Keep each section's hue consistent, with lighter strokes on dark surfaces.
-    let (light, dark) = match icons::section_icon(id) {
-        "outliner" => ([48, 111, 173], [131, 185, 239]),
-        "history" => ([117, 105, 155], [181, 169, 219]),
-        "entity_info" => ([17, 129, 133], [103, 207, 211]),
-        "units" => ([67, 131, 68], [143, 205, 144]),
-        "time_cost_estimates" => ([183, 92, 19], [242, 170, 100]),
-        "materials" | "connections/wood_joinery" => ([160, 111, 22], [230, 190, 104]),
-        "time_estimates_sanding" => ([160, 111, 22], [230, 190, 104]),
-        "time_estimates_finishing" | "settings/stock/finishes" => ([126, 83, 183], [188, 153, 239]),
-        "time_estimates_pre_stain" => ([17, 129, 133], [103, 207, 211]),
-        "time_estimates_stain" => ([183, 92, 19], [242, 170, 100]),
-        "time_estimates_varnish" => ([67, 131, 68], [143, 205, 144]),
-        "components" => ([126, 83, 183], [188, 153, 239]),
-        "tags" => ([160, 111, 22], [230, 190, 104]),
-        "display" => ([198, 76, 58], [246, 142, 125]),
-        "view" | "view_camera" => ([48, 111, 173], [131, 185, 239]),
-        "view_standard_views" => ([17, 129, 133], [103, 207, 211]),
-        "edge_style" | "connections/fasteners" => ([88, 109, 135], [159, 181, 209]),
-        "sections" => ([176, 67, 113], [237, 142, 181]),
-        "shadows" => ([183, 92, 19], [242, 170, 100]),
-        "fog" => ([117, 105, 155], [181, 169, 219]),
-        "display_environment" => ([67, 131, 68], [143, 205, 144]),
-        _ => return Palette::for_ui(ui).green,
-    };
-    let [r, g, b] = if ui.visuals().dark_mode { dark } else { light };
-    Color32::from_rgb(r, g, b)
+pub(super) const INSPECTOR_MARGIN: i8 = 10;
+
+const HEADER_CHEVRON_WIDTH: f32 = 36.;
+const HEADER_ACTION_SIZE: f32 = 32.;
+
+fn inspector_header_rect(ui: &mut egui::Ui) -> Rect {
+    let height = (ui.text_style_height(&egui::TextStyle::Button) + 16.).max(36.);
+    ui.allocate_space(egui::vec2(ui.available_width(), height)).1
 }
 
-// Shared by regular inspector sections and removable sanding-grit sections.
-fn inspector_header_style(ui: &mut egui::Ui, primary: bool, lone: bool) {
-    let colors = Palette::for_ui(ui);
-    ui.spacing_mut().button_padding = egui::vec2(10., if primary { 10. } else { 7. });
-    ui.spacing_mut().indent = if lone { 34. } else { 52. };
-    let visuals = ui.visuals_mut();
-    visuals.collapsing_header_frame = true;
-    for widget in [
-        &mut visuals.widgets.inactive,
-        &mut visuals.widgets.hovered,
-        &mut visuals.widgets.active,
-    ] {
-        widget.corner_radius = egui::CornerRadius::same(if primary { 7 } else { 4 });
-        widget.bg_stroke = Stroke::NONE;
-        widget.expansion = 0.;
-    }
-    visuals.widgets.inactive.weak_bg_fill = if primary { colors.canvas } else { colors.paper };
-    visuals.widgets.hovered.weak_bg_fill = colors.hovered;
-    visuals.widgets.active.weak_bg_fill = colors.selected;
-}
-
-fn inspector_disclosure_icon(ui: &egui::Ui, center: Pos2, openness: f32, icon: &str) {
-    let colors = Palette::for_ui(ui);
-    icons::line_icon(
-        ui.painter(),
-        center + egui::vec2(24., 0.),
-        icon,
-        inspector_icon_color(ui, icon),
-    );
-    let rotation = egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
-    let points = [
-        egui::vec2(-2., -4.),
-        egui::vec2(2., 0.),
-        egui::vec2(-2., 4.),
-    ]
-    .map(|point| center + rotation * point);
-    ui.painter().add(egui::Shape::line(
-        points.to_vec(),
-        Stroke::new(
-            1.6,
-            if openness > 0. {
-                colors.green
-            } else {
-                colors.muted
-            },
+fn inspector_header_action_rect(header: Rect) -> Rect {
+    Rect::from_center_size(
+        egui::pos2(
+            header.right() - HEADER_CHEVRON_WIDTH - HEADER_ACTION_SIZE / 2.,
+            header.center().y,
         ),
-    ));
+        Vec2::splat(HEADER_ACTION_SIZE),
+    )
 }
 
-// Keep egui's disclosure behavior, animation, and accessibility while giving
-// inspector groups a shared surface and a full-width click target.
+fn inspector_header(
+    ui: &egui::Ui,
+    rect: Rect,
+    title: &str,
+    id: egui::Id,
+    state: Option<&mut egui::collapsing_header::CollapsingState>,
+    has_action: bool,
+    sticky: bool,
+) -> egui::Response {
+    let colors = Palette::for_ui(ui);
+    let sense = if sticky {
+        Sense::click_and_drag()
+    } else if state.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let mut header = ui.interact(rect, id, sense);
+    let openness = if let Some(state) = state {
+        if header.clicked() {
+            state.toggle(ui);
+            header.mark_changed();
+        }
+        header.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), title)
+        });
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_expanded(state.is_open());
+        });
+        Some(state.openness(ui.ctx()))
+    } else {
+        header.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, ui.is_enabled(), title));
+        None
+    };
+
+    let painter = ui.painter();
+    if sticky {
+        // Cover any content that has scrolled underneath the pinned header.
+        painter.rect_filled(rect, 0, colors.surface);
+    }
+    let visuals = ui.style().interact(&header);
+    painter.rect_filled(rect, 6, visuals.weak_bg_fill);
+
+    let title_left = rect.left() + 2.;
+    let title_right = if has_action {
+        inspector_header_action_rect(rect).left()
+    } else if openness.is_some() {
+        rect.right() - HEADER_CHEVRON_WIDTH
+    } else {
+        rect.right()
+    };
+    let title = RichText::new(title)
+        .font(crate::theme::sidebar_title_font(ui.style()))
+        .variation(b"wght", 600.);
+    let galley = egui::WidgetText::from(title).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (title_right - title_left).max(0.),
+        egui::TextStyle::Button,
+    );
+    painter.galley(
+        egui::pos2(title_left, rect.center().y - galley.size().y * 0.5),
+        galley,
+        colors.ink,
+    );
+
+    if let Some(openness) = openness {
+        let center = egui::pos2(rect.right() - HEADER_CHEVRON_WIDTH / 2., rect.center().y);
+        let rotation = egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
+        let points = [
+            egui::vec2(-2., -4.),
+            egui::vec2(2., 0.),
+            egui::vec2(-2., 4.),
+        ]
+        .map(|point| center + rotation * point);
+        painter.add(egui::Shape::line(points.to_vec(), Stroke::new(1.5, colors.muted)));
+    }
+    header
+}
+
 pub(super) fn inspector_section_with_remove(
     ui: &mut egui::Ui,
     title: &str,
     key: &str,
     contents: impl FnOnce(&mut egui::Ui),
 ) -> bool {
-    let colors = Palette::for_ui(ui);
-    let mut remove = false;
     ui.push_id(key, |ui| {
-        egui::Frame::new()
-            .fill(colors.surface)
-            .stroke(Stroke::new(1., colors.border))
-            .corner_radius(5)
-            .inner_margin(1)
-            .show(ui, |ui| {
-                let id = ui.make_persistent_id(key);
-                restore_section(ui.ctx(), id, key, true);
-                let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    id,
-                    true,
-                );
-                ui.set_min_width(ui.available_width());
-                ui.scope(|ui| {
-                    let button_style = ui.style().as_ref().clone();
-                    inspector_header_style(ui, false, false);
-                    let height = (ui.text_style_height(&egui::TextStyle::Button)
-                        + ui.spacing().button_padding.y * 2.)
-                        .max(32.);
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), height),
-                        Sense::hover(),
-                    );
-                    let remove_rect = Rect::from_center_size(
-                        egui::pos2(rect.right() - 22., rect.center().y),
-                        Vec2::splat(32.),
-                    );
-                    let header_rect = Rect::from_min_max(
-                        rect.min,
-                        egui::pos2(
-                            remove_rect.left() - ui.spacing().item_spacing.x,
-                            rect.bottom(),
-                        ),
-                    );
-                    let mut header = ui.interact(header_rect, id, Sense::click());
-                    if header.clicked() {
-                        state.toggle(ui);
-                        header.mark_changed();
-                    }
-                    header.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::DisclosureTriangle,
-                            ui.is_enabled(),
-                            title,
-                        )
-                    });
-                    ui.ctx().accesskit_node_builder(id, |node| {
-                        node.set_expanded(state.is_open());
-                    });
-                    let visuals = ui.style().interact(&header);
-                    ui.painter()
-                        .rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
-                    let galley = egui::WidgetText::from(RichText::new(title).strong()).into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Truncate),
-                        (header_rect.width() - ui.spacing().indent).max(0.),
-                        egui::TextStyle::Button,
-                    );
-                    ui.painter().galley(
-                        egui::pos2(
-                            rect.left() + ui.spacing().indent,
-                            rect.center().y - galley.size().y * 0.5,
-                        ),
-                        galley,
-                        visuals.text_color(),
-                    );
-                    inspector_disclosure_icon(
-                        ui,
-                        egui::pos2(rect.left() + 14., rect.center().y),
-                        state.openness(ui.ctx()),
-                        "time_estimates_sanding",
-                    );
-                    *ui.style_mut() = button_style;
-                    // Match the section menu's 32px target and 24px painted outline.
-                    let widgets = &mut ui.visuals_mut().widgets;
-                    widgets.inactive.expansion = -4.;
-                    widgets.hovered.expansion = -4.;
-                    widgets.active.expansion = -4.;
-                    widgets.open.expansion = -4.;
-                    remove = ui
-                        .put(
-                            remove_rect,
-                            egui::Button::new(RichText::new(tr!("sidebar.format")).color(colors.muted))
-                                .min_size(remove_rect.size()),
-                        )
-                        .on_hover_text(tr!("sidebar.remove_this_grit"))
-                        .clicked();
-                });
-                state.show_body_unindented(ui, |ui| {
-                    egui::Frame::new().inner_margin(10).show(ui, contents);
-                });
-                remember_section(ui.ctx(), id, key);
-            });
-    });
-    ui.add_space(1.);
-    remove
+        let id = ui.make_persistent_id(key);
+        restore_section(ui.ctx(), id, key, true);
+        let mut state =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        let rect = inspector_header_rect(ui);
+        inspector_header(ui, rect, title, id, Some(&mut state), true, false);
+        let remove_rect = inspector_header_action_rect(rect);
+        let colors = Palette::for_ui(ui);
+        let remove = ui
+            .put(
+                remove_rect,
+                egui::Button::new(RichText::new(tr!("sidebar.format")).color(colors.muted))
+                    .min_size(remove_rect.size())
+                    .stroke(Stroke::NONE),
+            )
+            .on_hover_text(tr!("sidebar.remove_this_grit"))
+            .clicked();
+        state.show_body_unindented(ui, |ui| {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(4, 0))
+                .show(ui, contents);
+        });
+        remember_section(ui.ctx(), id, key);
+        remove
+    })
+    .inner
 }
 
 pub(super) fn inspector_section<R>(
@@ -5445,261 +5732,112 @@ pub(super) fn inspector_section<R>(
     inspector_section_sized(ui, title, id, primary, None, None, contents)
 }
 
-// A lone docked section fills its area and has a fixed-open, draggable header.
-// Its usual disclosure state is left untouched for when it rejoins a stack.
 fn inspector_section_sized<R>(
     ui: &mut egui::Ui,
     title: &str,
-    id: &'static str,
+    key: &'static str,
     primary: bool,
-    fill_size: Option<Vec2>,
+    fill_height: Option<f32>,
     sticky_viewport: Option<Rect>,
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<egui::Response> {
     let default_open = InspectorSection::ALL
         .into_iter()
-        .find(|section| section.id() == id)
+        .find(|section| section.id() == key)
         .map_or(primary, InspectorSection::default_open);
-    let body_margin = if id == "outliner" {
-        egui::Margin {
-            bottom: 10,
-            ..egui::Margin::same(0)
-        }
-    } else {
-        egui::Margin::same(10)
-    };
-    let header_action_width = if matches!(id, "materials" | "time_cost_estimates") {
-        44.
-    } else {
-        0.
-    };
-    let colors = Palette::for_ui(ui);
-    let icon_color = inspector_icon_color(ui, id);
-    let body_style = ui.style().as_ref().clone();
-    let frame = egui::Frame::new()
-        .fill(colors.surface)
-        .stroke(Stroke::new(1., colors.border))
-        .corner_radius(if primary { 8 } else { 5 })
-        .inner_margin(1)
-        .shadow(if primary {
-            egui::epaint::Shadow {
-                offset: [0, 2],
-                blur: 5,
-                spread: 0,
-                color: Color32::from_black_alpha(12),
-            }
-        } else {
-            egui::epaint::Shadow::NONE
-        });
-    let content_size = fill_size.map(|size| (size - frame.total_margin().sum()).max(Vec2::ZERO));
-    let response = frame.show(ui, |ui| {
+    let has_action = matches!(key, "materials" | "time_cost_estimates");
+    let id = ui.make_persistent_id(key);
+    // A lone section fills its pane without changing its saved disclosure.
+    let mut state = fill_height.is_none().then(|| {
+        restore_section(ui.ctx(), id, key, default_open);
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open)
+    });
+
+    ui.scope(|ui| {
         ui.set_min_width(ui.available_width());
-        if let Some(size) = content_size {
-            ui.set_min_size(size);
-        }
-        ui.scope(|ui| {
-            inspector_header_style(ui, primary, fill_size.is_some());
-            if id == "outliner" {
-                ui.spacing_mut().item_spacing.y = 0.;
-            }
-            if let Some(viewport) = sticky_viewport {
-                let header_style = ui.style().clone();
-                let height = (ui.text_style_height(&egui::TextStyle::Button)
-                    + ui.spacing().button_padding.y * 2.)
-                    .max(ui.spacing().interact_size.y);
-                let (_, natural_rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
-                let header_id = ui.make_persistent_id(id);
-                let mut state = fill_size.is_none().then(|| {
-                    restore_section(ui.ctx(), header_id, id, default_open);
-                    egui::collapsing_header::CollapsingState::load_with_default_open(
-                        ui.ctx(),
-                        header_id,
-                        default_open,
-                    )
-                });
-                let openness = state.as_ref().map_or(1., |state| state.openness(ui.ctx()));
-                *ui.style_mut() = body_style;
-                let body = |ui: &mut egui::Ui| {
-                    egui::Frame::new().inner_margin(body_margin).show(ui, |ui| {
-                        if fill_size.is_some() {
-                            ui.set_min_size(ui.available_size());
-                        }
-                        contents(ui)
-                    });
-                };
-                if let Some(state) = &mut state {
+        let body_margin = if key == "outliner" {
+            ui.spacing_mut().item_spacing.y = 4.;
+            egui::Margin::ZERO
+        } else {
+            egui::Margin::symmetric(4, 0)
+        };
+        let natural_rect = inspector_header_rect(ui);
+        let body = |ui: &mut egui::Ui| {
+            egui::Frame::NONE.inner_margin(body_margin).show(ui, |ui| {
+                if let Some(height) = fill_height {
+                    let bottom = natural_rect.top() + height;
+                    ui.set_min_height((bottom - ui.cursor().min.y).max(0.));
+                }
+                contents(ui)
+            });
+        };
+
+        let show_body =
+            |ui: &mut egui::Ui, state: Option<&mut egui::collapsing_header::CollapsingState>| {
+                if let Some(state) = state {
                     state.show_body_unindented(ui, body);
                 } else {
-                    body(ui);
+                    ui.scope(body);
                 }
-                // Constrain the pinned header to its own section, so the next
-                // section pushes it out as the end of the body scrolls past.
-                let top = natural_rect
-                    .top()
-                    .max(viewport.top())
-                    .min(ui.min_rect().bottom() - height);
-                let rect = natural_rect.translate(egui::vec2(0., top - natural_rect.top()));
-                let layer = egui::LayerId::new(ui.layer_id().order, header_id.with("sticky"));
-                ui.ctx().set_sublayer(ui.layer_id(), layer);
-                let mut header_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt("sticky_header")
-                        .layer_id(layer)
-                        .max_rect(rect),
-                );
-                header_ui.set_clip_rect(viewport.intersect(ui.clip_rect()));
-                header_ui.set_style(header_style);
-                let interaction_rect = Rect::from_min_max(
-                    rect.min,
-                    egui::pos2(
-                        (rect.right() - header_action_width).max(rect.left()),
-                        rect.bottom(),
-                    ),
-                );
-                let mut header =
-                    header_ui.interact(interaction_rect, header_id, Sense::click_and_drag());
-                header.rect = rect;
-                if let Some(state) = &mut state {
-                    if header.clicked() {
-                        state.toggle(&header_ui);
-                        header.mark_changed();
-                    }
-                    state.store(ui.ctx());
-                    remember_section(ui.ctx(), header_id, id);
-                    ui.ctx().accesskit_node_builder(header_id, |node| {
-                        node.set_expanded(state.is_open());
-                    });
-                }
-                header.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        if state.is_some() {
-                            egui::Role::DisclosureTriangle
-                        } else {
-                            egui::Role::Group
-                        },
-                        ui.is_enabled(),
-                        title,
-                    )
-                });
-                let visuals = header_ui.style().interact(&header);
-                header_ui
-                    .painter()
-                    .rect_filled(rect, 7, visuals.weak_bg_fill);
-                let galley = egui::WidgetText::from(RichText::new(title).strong()).into_galley(
-                    &header_ui,
-                    Some(egui::TextWrapMode::Truncate),
-                    (rect.width() - header_ui.spacing().indent - header_action_width).max(0.),
-                    egui::TextStyle::Button,
-                );
-                header_ui.painter().galley(
-                    egui::pos2(
-                        rect.left() + header_ui.spacing().indent,
-                        rect.center().y - galley.size().y * 0.5,
-                    ),
-                    galley,
-                    visuals.text_color(),
-                );
-                let center = egui::pos2(
-                    rect.left() + header_ui.spacing().indent / 2. - 12.,
-                    rect.center().y,
-                );
-                icons::line_icon(
-                    header_ui.painter(),
-                    egui::pos2(
-                        rect.left() + header_ui.spacing().indent - 14.,
-                        rect.center().y,
-                    ),
-                    id,
-                    icon_color,
-                );
-                if state.is_some() {
-                    let rotation =
-                        egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
-                    let points = [
-                        egui::vec2(-2., -4.),
-                        egui::vec2(2., 0.),
-                        egui::vec2(-2., 4.),
-                    ]
-                    .map(|point| center + rotation * point);
-                    header_ui.painter().add(egui::Shape::line(
-                        points.to_vec(),
-                        Stroke::new(
-                            1.6,
-                            if openness > 0. {
-                                colors.green
-                            } else {
-                                colors.muted
-                            },
-                        ),
-                    ));
-                }
-                return header;
+            };
+        let header = if let Some(viewport) = sticky_viewport {
+            show_body(ui, state.as_mut());
+            // The next section pushes the pinned header out as the body scrolls past.
+            let height = natural_rect.height();
+            let top = natural_rect
+                .top()
+                .max(viewport.top())
+                .min(ui.min_rect().bottom() - height);
+            let rect = natural_rect.translate(egui::vec2(0., top - natural_rect.top()));
+            let layer = egui::LayerId::new(ui.layer_id().order, id.with("sticky"));
+            ui.ctx().set_sublayer(ui.layer_id(), layer);
+            let mut header_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("sticky_header")
+                    .layer_id(layer)
+                    .max_rect(rect),
+            );
+            header_ui.set_clip_rect(viewport.intersect(ui.clip_rect()));
+            let header =
+                inspector_header(&header_ui, rect, title, id, state.as_mut(), has_action, true);
+            if let Some(state) = &state {
+                state.store(ui.ctx());
             }
-            if fill_size.is_some() {
-                let height = ui.text_style_height(&egui::TextStyle::Button)
-                    + ui.spacing().button_padding.y * 2.;
-                let (rect, header) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), height),
-                    Sense::click_and_drag(),
-                );
-                header.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Group, ui.is_enabled(), title)
-                });
-                let visuals = ui.style().interact(&header);
-                ui.painter().rect_filled(rect, 7, visuals.weak_bg_fill);
-                let galley = egui::WidgetText::from(RichText::new(title).strong()).into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Truncate),
-                    (rect.width() - ui.spacing().indent - header_action_width).max(0.),
-                    egui::TextStyle::Button,
-                );
-                ui.painter().galley(
-                    egui::pos2(
-                        rect.left() + ui.spacing().indent,
-                        rect.center().y - galley.size().y * 0.5,
-                    ),
-                    galley,
-                    visuals.text_color(),
-                );
-                icons::line_icon(
-                    ui.painter(),
-                    egui::pos2(rect.left() + ui.spacing().indent - 14., rect.center().y),
-                    id,
-                    icon_color,
-                );
-                *ui.style_mut() = body_style;
-                egui::Frame::new().inner_margin(body_margin).show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    contents(ui)
-                });
-                return header;
-            }
-            let open = restored_header_open(ui, id, default_open);
-            let header = egui::CollapsingHeader::new(RichText::new(title).strong())
-                .id_salt(id)
-                .default_open(default_open)
-                .open(open)
-                .icon(move |ui, openness, response| {
-                    let center = response.rect.center() - egui::vec2(12., 0.);
-                    inspector_disclosure_icon(ui, center, openness, id);
-                })
-                .show_unindented(ui, |ui| {
-                    *ui.style_mut() = body_style;
-                    egui::Frame::new()
-                        .inner_margin(body_margin)
-                        .show(ui, contents)
-                        .inner
-                })
-                .header_response;
-            remember_section(ui.ctx(), header.id, id);
             header
-        })
-        .inner
-    });
-    if fill_size.is_none() {
-        ui.add_space(if primary { 4. } else { 1. });
-    }
-    response
+        } else {
+            let header =
+                inspector_header(ui, natural_rect, title, id, state.as_mut(), has_action, false);
+            show_body(ui, state.as_mut());
+            header
+        };
+        if state.is_some() {
+            remember_section(ui.ctx(), id, key);
+        }
+        header
+    })
+}
+
+fn inspector_search<'a>(ui: &egui::Ui, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
+    use egui::AtomExt as _;
+
+    let colors = Palette::for_ui(ui);
+    egui::TextEdit::singleline(text)
+        .frame(
+            egui::Frame::NONE
+                .fill(colors.canvas)
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(10, 5)),
+        )
+        .align(egui::Align2::LEFT_CENTER)
+        .min_size(egui::vec2(0., 32.))
+        .prefix(
+            egui::Atom::paint(egui::vec2(16., 16.), move |ui, args| {
+                icons::line_icon(ui.painter(), args.rect.center(), "search", colors.muted);
+            })
+            .atom_align(egui::Align2::CENTER_CENTER),
+        )
+        .hint_text(hint.to_owned())
+        .desired_width(f32::INFINITY)
 }
 
 impl BenchUpApp {
@@ -5754,11 +5892,9 @@ impl BenchUpApp {
             crate::empty_state::EmptyState::new(tr!("sidebar.no_components_yet"),
                 tr!("sidebar.select_geometry_and_choose_create_component_from_the")).show(ui);
         } else {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.component_filter)
-                    .hint_text(tr!("sidebar.search_components"))
-                    .desired_width(f32::INFINITY),
-            );
+            let hint = tr!("sidebar.search_components");
+            ui.add(inspector_search(ui, &mut self.component_filter, hint))
+                .accessible_name(hint);
             let query = self.component_filter.to_lowercase();
             let mut rows: Vec<_> = definitions
                 .into_values()
@@ -6046,6 +6182,12 @@ impl BenchUpApp {
         ui.separator();
         self.sections_menu(ui);
         self.reference_volume_menu(ui);
+        ui.separator();
+        Self::menu_checkbox(
+            ui,
+            &mut self.doc.display.tool_tooltips,
+            tr!("app.show_tool_tooltips"),
+        );
     }
 
     fn display_contents(&mut self, ui: &mut egui::Ui) {
@@ -6130,10 +6272,12 @@ impl BenchUpApp {
         {
             *d = DisplaySettings {
                 units: d.units,
+                tool_tooltips: d.tool_tooltips,
                 ..DisplaySettings::default()
             };
         }
         before.grain_direction = self.doc.display.grain_direction;
+        before.environment_horizon = self.doc.display.environment_horizon;
         if before != self.doc.display {
             self.changed(ui.ctx());
         }
@@ -6244,21 +6388,13 @@ mod face_center_preference_tests {
     }
 }
 
-// Preserve independent saved slots and expand the former Wood group in place.
-// Remove duplicates and append other tools added by newer versions.
+// Keep the saved order of visible slots and append any missing slots.
 pub(super) fn normalized_tool_rail_order(saved: &[Tool]) -> Vec<Tool> {
     let mut order = Vec::with_capacity(Tool::RAIL.len());
     for &tool in saved.iter().chain(Tool::RAIL.iter()) {
         if Tool::RAIL.contains(&tool) && !order.contains(&tool) {
             order.push(tool);
         }
-    }
-    if !saved.contains(&Tool::WoodGlue)
-        && let Some(router) = order.iter().position(|tool| *tool == Tool::Router)
-        && let Some(glue) = order.iter().position(|tool| *tool == Tool::WoodGlue)
-    {
-        let tool = order.remove(glue);
-        order.insert(router + 1, tool);
     }
     order
 }

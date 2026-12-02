@@ -1633,32 +1633,13 @@ mod tests {
 
 impl BenchUpApp {
     pub(in crate::app) fn outliner_contents(&mut self, ui: &mut egui::Ui) {
-        use egui::AtomExt as _;
-
+        let hint = tr!("outliner.search_objects");
         let search = ui
             .add(
-                egui::TextEdit::singleline(&mut self.outliner_filter)
-                    .id(egui::Id::unique(OUTLINER_SEARCH_ID))
-                    // An explicit frame overrides TextEdit::margin, so keep
-                    // the padding on the frame itself.
-                    .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 7)))
-                    .align(egui::Align2::LEFT_CENTER)
-                    .min_size(egui::vec2(0., 36.))
-                    .prefix(
-                        egui::Atom::paint(egui::vec2(18., 18.), |ui, args| {
-                            icons::line_icon(
-                                ui.painter(),
-                                args.rect.center(),
-                                "search",
-                                Palette::for_ui(ui).muted,
-                            );
-                        })
-                        .atom_align(egui::Align2::CENTER_CENTER),
-                    )
-                    .hint_text(tr!("outliner.search_objects"))
-                    .desired_width(f32::INFINITY),
+                inspector_search(ui, &mut self.outliner_filter, hint)
+                    .id(egui::Id::unique(OUTLINER_SEARCH_ID)),
             )
-            .accessible_name(tr!("outliner.search_objects"))
+            .accessible_name(hint)
             .on_hover_text(tr!("outliner.find_groups_and_components_at_any_depth_by"));
         if self.focus_outliner_search {
             search.request_focus();

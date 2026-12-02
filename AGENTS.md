@@ -13,6 +13,10 @@ Every future user-facing option, setting, tool choice, and expandable section th
 
 Keep all public website URLs under `https://benchup3d.github.io/benchup/`. Do not synchronize README or website links with the checkout repository, GitHub Pages configuration, or custom domains.
 
+# Commit signing
+
+Sign every commit. If signing fails, resolve the signing error before committing.
+
 # Release workflow
 
 Whenever the user asks to deploy, treat it as a request to push a new version tag and follow this release workflow. Unless the user specifies a version or bump type, increment the patch version.

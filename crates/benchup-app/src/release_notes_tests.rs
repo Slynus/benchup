@@ -5,9 +5,7 @@ fn catalog() -> Vec<serde_json::Value> {
 }
 
 fn open_notes(h: &mut Harness) -> egui::FullOutput {
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Help"));
-    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let menu = h.open_main_menu_section("Help");
     h.click(text_position(&menu, "Release notes"));
     for _ in 0..10 {
         h.frame(vec![], egui::Modifiers::NONE);

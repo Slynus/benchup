@@ -694,12 +694,6 @@ impl BenchUpApp {
     }
 
     pub(super) fn paint_measurements(&self, p: &egui::Painter, rect: Rect) {
-        if !self.doc.display.dimensions {
-            return;
-        }
-        let colors = Palette::for_painter(p);
-        let camera = &self.doc.camera;
-        let size = dv(rect.size());
         if !self.tool.is_measuring() || self.tool == Tool::Text {
             return;
         }
@@ -708,6 +702,9 @@ impl BenchUpApp {
         {
             return;
         }
+        let colors = Palette::for_painter(p);
+        let camera = &self.doc.camera;
+        let size = dv(rect.size());
         let points = self.measurement_points();
         let screen = |pt| camera.project(pt, size).map(|p| rect.min + pv(p));
         let segment = |a, b| {
@@ -718,7 +715,7 @@ impl BenchUpApp {
                 );
             }
         };
-        if self.tool == Tool::Protractor {
+        if self.doc.display.dimensions && self.tool == Tool::Protractor {
             if points.len() >= 2 {
                 segment(points[0], points[1]);
             }
@@ -739,7 +736,7 @@ impl BenchUpApp {
                     }
                 }
             }
-        } else if self.tool == Tool::TapeMeasure && points.len() == 2 {
+        } else if self.doc.display.dimensions && self.tool == Tool::TapeMeasure && points.len() == 2 {
             segment(points[0], points[1]);
             if let Some(mid) = screen((points[0] + points[1]) * 0.5) {
                 measurement_label(
@@ -759,21 +756,14 @@ impl BenchUpApp {
                 p.circle_stroke(point, 3., Stroke::new(1.5, colors.green));
             }
         }
-        if !self.measurement.as_ref().is_some_and(|m| m.complete) {
-            if let Some(snap) = self.snap {
-                if let Some(point) = screen(snap.point) {
-                    p.circle_stroke(point, 4., Stroke::new(1.5, colors.green));
-                    if snap.kind != Inference::Plane {
-                        measurement_label(
-                            p,
-                            point + egui::vec2(45., 18.),
-                            snap.kind.label().into(),
-                            colors.green,
-                        );
-                    }
-                }
-            }
-        }
+    }
+}
+
+pub(super) fn paint_anchor(p: &egui::Painter, point: Pos2, kind: Inference) {
+    let color = Palette::for_painter(p).green;
+    p.circle_stroke(point, 4., Stroke::new(1.5, color));
+    if kind != Inference::Plane {
+        measurement_label(p, point + egui::vec2(45., 18.), kind.label().into(), color);
     }
 }
 

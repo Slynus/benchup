@@ -413,16 +413,29 @@ fn grain_tool_previews_and_edits_multiple_selected_parts_in_one_step() {
 }
 
 #[test]
-fn view_menu_toggles_grain_visibility_without_editing_the_model() {
+fn view_menu_stays_open_while_toggling_display_preferences() {
     let mut h = Harness::new();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(h.app.doc.display.grain_direction);
-    h.click(text_position(&output, "View"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(h.app.doc.display.tool_tooltips);
+    let edge_lengths = h.app.doc.display.face_side_lengths;
+    let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Show Grain Direction"));
     assert!(!h.app.doc.display.grain_direction);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&output, tr!("sidebar.selected_edge_lengths")));
+    assert_ne!(h.app.doc.display.face_side_lengths, edge_lengths);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.click(menu_text_position(&output, tr!("app.show_tool_tooltips")));
+    assert!(!h.app.doc.display.tool_tooltips);
+    assert!(!output.shapes.iter().any(|shape| matches!(
+        &shape.shape, egui::Shape::Text(text) if text.galley.job.text == Tool::Select.instructions()
+    )));
+    assert!(egui::Popup::is_any_open(&h.ctx));
     assert!(!h.app.project.modified);
     assert!(h.app.doc.history.is_empty());
+
+    h.click(h.app.viewport.center());
+    assert!(!egui::Popup::is_any_open(&h.ctx));
 }
 
 #[test]
@@ -504,6 +517,8 @@ struct Harness {
 
 #[path = "arc_tool_tests.rs"]
 mod arc_tool_tests;
+#[path = "sketch_tool_tests.rs"]
+mod sketch_tool_tests;
 impl Harness {
     fn new() -> Self {
         let ctx = egui::Context::default();
@@ -525,8 +540,9 @@ impl Harness {
         // Fresh-layout defaults and restoration have separate preference tests.
         use sidebar::InspectorSection::*;
         let order = [Outliner, EntityInfo, Units, Components, Tags, Display, View,
-            TimeCostEstimates, Materials, History];
+            TimeCostEstimates, Materials, History, Appearance, Router];
         harness.app.inspector_order = order;
+        harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
         for key in ["outliner", "entity_info", "units", "components", "tags",
             "display", "view", "time_cost_estimates", "materials", "history"] {
             sidebar::set_section_open(&harness.ctx, key, true);
@@ -600,6 +616,20 @@ impl Harness {
     fn click(&mut self, pos: Pos2) -> egui::FullOutput {
         self.pointer(pos, egui::PointerButton::Primary, true, false);
         self.pointer(pos, egui::PointerButton::Primary, false, false)
+    }
+    // A point on the logo in the leading button.
+    const MAIN_MENU_BUTTON: Pos2 = egui::pos2(35., 32.);
+
+    fn open_main_menu(&mut self) -> egui::FullOutput {
+        self.frame(vec![], egui::Modifiers::NONE);
+        self.click(Self::MAIN_MENU_BUTTON);
+        self.frame(vec![], egui::Modifiers::NONE)
+    }
+
+    fn open_main_menu_section(&mut self, section: &str) -> egui::FullOutput {
+        let menu = self.open_main_menu();
+        self.click(menu_text_position(&menu, section));
+        self.frame(vec![], egui::Modifiers::NONE)
     }
     fn at(&self, p: DVec3) -> Pos2 {
         self.app.viewport.min
@@ -777,9 +807,91 @@ fn toolbar_window_actions_remain_accessible_at_minimum_width() {
 }
 
 #[test]
+fn app_bar_separates_numbered_workspaces_from_report_buttons() {
+    for width in [1440., 800.] {
+        let mut h = Harness::new();
+        h.size.x = width;
+        h.ctx.enable_accesskit();
+        let first = h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let numbers: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.pos.y < 64. => {
+                    text.galley.text().parse::<u8>().ok()
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(numbers, [1, 2, 3], "width {width}");
+        let mut nodes = std::collections::BTreeMap::new();
+        for frame in [first, output] {
+            if let Some(update) = frame.platform_output.accesskit_update {
+                nodes.extend(update.nodes);
+            }
+        }
+        let mut previous_right = 0.;
+        for label in [
+            "Design", "Joinery", "Shaping", "Cut list", "Estimate", "Plan", "Drawings",
+        ] {
+            let (node, bounds) = nodes
+                .values()
+                .find_map(|node| {
+                    let bounds = node.bounds()?;
+                    (bounds.y1 <= 64. && node.label() == Some(label)).then_some((node, bounds))
+                })
+                .unwrap_or_else(|| panic!("Missing section {label} at width {width}"));
+            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Cut list"), "{label}");
+            assert!(bounds.x0 >= previous_right, "{label}");
+            if label == "Cut list" {
+                assert!(
+                    bounds.x0 - previous_right >= 48.,
+                    "The two groups need a visible gap"
+                );
+            }
+            previous_right = bounds.x1;
+            let center = egui::pos2(
+                ((bounds.x0 + bounds.x1) / 2.) as f32,
+                ((bounds.y0 + bounds.y1) / 2.) as f32,
+            );
+            h.click(center);
+            if label == "Cut list" {
+                assert_eq!(h.app.main_section, MainSection::CutList);
+                assert!(h.app.project.workshop_labels_selection.is_none());
+                assert_eq!(h.app.viewport, Rect::NOTHING);
+                let tool = h.app.tool;
+                h.click(egui::pos2(width / 2., 300.));
+                h.key(Key::L);
+                assert_eq!(h.app.tool, tool);
+                let content = h.frame(vec![], egui::Modifiers::NONE);
+                text_position(&content, "Woodworking cutting plan");
+                text_position(&content, tr!("projects.generate_pdf"));
+                let rotation = h.app.project.cutting_plan_layout.allow_rotation;
+                h.click(text_position(&content, tr!("projects.allow_rotating_pieces_90_degrees")));
+                assert_ne!(h.app.project.cutting_plan_layout.allow_rotation, rotation);
+                assert!(!h.app.project.blocked());
+                for (_, node) in content.platform_output.accesskit_update.unwrap().nodes {
+                    if node.label() == Some("Design") {
+                        let bounds = node.bounds().unwrap();
+                        h.click(egui::pos2(((bounds.x0 + bounds.x1) * 0.5) as f32, 32.));
+                        break;
+                    }
+                }
+                assert_eq!(h.app.main_section, MainSection::Design);
+                assert!(h.app.viewport.is_positive());
+                continue;
+            }
+            assert!(window_commands(&h.click(center)).is_empty(), "{label}");
+            assert_eq!(h.app.main_section, MainSection::Design);
+        }
+    }
+}
+
+#[test]
 fn toolbar_background_drags_and_double_click_toggles_maximize() {
     let mut h = Harness::new();
-    let pos = egui::pos2(800., 32.);
+    let pos = egui::pos2(950., 56.);
     h.pointer(pos, egui::PointerButton::Primary, true, false);
     let output = h.frame(
         vec![egui::Event::PointerMoved(pos + egui::vec2(20., 0.))],
@@ -852,9 +964,9 @@ fn shape_tools_create_faces_and_undo_as_one_operation() {
 #[test]
 fn drawing_menu_switches_tools_and_remembers_the_choice() {
     let mut h = Harness::new();
-    let rail = egui::pos2(38., 169.);
     for tool in Tool::DRAWING {
-        h.click(rail);
+        let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+        h.click(text_position(&output, h.app.drawing_tool.label()));
         let output = h.frame(vec![], egui::Modifiers::NONE);
         for option in Tool::DRAWING {
             assert_menu_icon(&output, option.label());
@@ -873,7 +985,7 @@ fn rail_separator_positions(output: &egui::FullOutput) -> Vec<Pos2> {
     fn collect(shape: &egui::Shape, positions: &mut Vec<Pos2>) {
         match shape {
             egui::Shape::LineSegment { points, .. }
-                if points[0].y == points[1].y && points[0].x == 10. && points[1].x == 66. =>
+                if points[0].x == points[1].x && points[1].y - points[0].y == 42. =>
             {
                 positions.push(points[0] + (points[1] - points[0]) * 0.5);
             }
@@ -885,7 +997,7 @@ fn rail_separator_positions(output: &egui::FullOutput) -> Vec<Pos2> {
     }
     let mut positions = Vec::new();
     for shape in &output.shapes { collect(&shape.shape, &mut positions); }
-    positions.sort_by(|a, b| a.y.total_cmp(&b.y));
+    positions.sort_by(|a, b| a.x.total_cmp(&b.x));
     positions
 }
 
@@ -894,6 +1006,7 @@ fn tool_rail_context_menu_adds_and_removes_separators_without_activating_tools()
     // Cover a plain tool and a group with a hover flyout.
     for tool in [Tool::Move, Tool::Line] {
         let mut h = Harness::new();
+        h.app.tool_rail_separators.clear();
         let output = h.frame(vec![], egui::Modifiers::NONE);
         let point = text_position(&output, tool.label());
         let menu = open_context_menu(&mut h, point);
@@ -904,8 +1017,8 @@ fn tool_rail_context_menu_adds_and_removes_separators_without_activating_tools()
 
         let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
         let separator = rail_separator_positions(&output)[0];
-        // The whole separator row, including its side margin, offers removal.
-        let menu = open_context_menu(&mut h, egui::pos2(3., separator.y));
+        // The separator's column offers removal even above the visible line.
+        let menu = open_context_menu(&mut h, egui::pos2(separator.x, separator.y - 25.));
         h.click(menu_text_position(&menu, tr!("tools.remove_separator")));
         assert!(h.app.tool_rail_separators.is_empty());
         assert_eq!(h.app.tool, Tool::Select);
@@ -917,14 +1030,13 @@ fn tool_rail_context_menu_adds_and_removes_separators_without_activating_tools()
 #[test]
 fn tool_rail_blank_space_context_menu_adds_outer_separators() {
     let mut h = Harness::new();
-    h.size.y = 2200.;
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    let first_tool = text_position(&output, Tool::Select.label());
-    // The top frame margin and the blank space below all tools are interactive.
-    for (point, slot) in [
-        (egui::pos2(3., first_tool.y - 45.), 0),
-        (egui::pos2(38., 2100.), Tool::RAIL.len()),
-    ] {
+    h.app.tool_rail_separators.clear();
+    // The frame margins before the first and after the last tool are interactive.
+    for (first, slot) in [(true, 0), (false, Tool::RAIL.len())] {
+        h.frame(vec![], egui::Modifiers::NONE);
+        let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
+        let point = if first { rail.left_center() + Vec2::X * 3. }
+            else { rail.right_center() - Vec2::X * 3. };
         let menu = open_context_menu(&mut h, point);
         h.click(menu_text_position(&menu, tr!("tools.add_separator")));
         assert!(h.app.tool_rail_separators.contains(&slot));
@@ -934,24 +1046,23 @@ fn tool_rail_blank_space_context_menu_adds_outer_separators() {
 }
 
 #[test]
-fn separators_drag_up_down_and_to_the_end_without_activating_tools() {
+fn separators_drag_left_right_and_to_the_end_without_activating_tools() {
     for (source, target_tool, before) in [
         (0, Tool::Move, false),
         (3, Tool::Select, true),
         (0, Tool::FollowMe, false),
     ] {
         let mut h = Harness::new();
-        h.size.y = 2200.;
         h.app.tool_rail_separators = vec![source];
         let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
         let start = rail_separator_positions(&output)[0];
         let label = if target_tool == Tool::FollowMe { tr!("follow_me.advanced_tools") } else { target_tool.label() };
-        let end = text_position(&output, label) - egui::vec2(0., if before { 20. } else { 0. });
+        let end = text_position(&output, label) + egui::vec2(if before { -20. } else { 20. }, 0.);
         let insertion = h.app.tool_rail_order.iter().position(|&tool| tool == target_tool).unwrap()
             + usize::from(!before);
         let order = h.app.tool_rail_order.clone();
         h.pointer(start, egui::PointerButton::Primary, true, false);
-        h.frame(vec![egui::Event::PointerMoved(start + egui::vec2(0., 12.))], egui::Modifiers::NONE);
+        h.frame(vec![egui::Event::PointerMoved(start + egui::vec2(12., 0.))], egui::Modifiers::NONE);
         h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
         assert!(egui::DragAndDrop::has_payload_of_type::<RailSeparatorDrag>(&h.ctx));
         assert_eq!(h.app.tool_rail_separators, vec![source], "preview must not change saved positions");
@@ -971,9 +1082,9 @@ fn separator_drag_cancellation_and_occupied_boundaries_preserve_the_layout() {
         h.app.tool_rail_separators = vec![0, 1];
         let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
         let start = rail_separator_positions(&output)[0];
-        let end = if cancel { egui::pos2(500., 400.) } else { text_position(&output, Tool::Select.label()) };
+        let end = if cancel { egui::pos2(500., 400.) } else { text_position(&output, Tool::Select.label()) + Vec2::X * 20. };
         h.pointer(start, egui::PointerButton::Primary, true, false);
-        h.frame(vec![egui::Event::PointerMoved(start + egui::vec2(0., 12.))], egui::Modifiers::NONE);
+        h.frame(vec![egui::Event::PointerMoved(start + egui::vec2(12., 0.))], egui::Modifiers::NONE);
         h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
         h.pointer(end, egui::PointerButton::Primary, false, false);
         assert_eq!(h.app.tool_rail_separators, vec![0, 1]);
@@ -988,9 +1099,9 @@ fn dragging_rail_tools_preserves_separator_boundaries() {
     h.app.tool_rail_separators = vec![1, 3];
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let start = text_position(&output, Tool::Move.label()) - egui::vec2(0., 12.);
-    let end = text_position(&output, Tool::Select.label()) - egui::vec2(0., 20.);
+    let end = text_position(&output, Tool::Select.label()) - Vec2::X * 20.;
     h.pointer(start, egui::PointerButton::Primary, true, false);
-    h.frame(vec![egui::Event::PointerMoved(start + egui::vec2(0., -12.))], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::PointerMoved(start - Vec2::X * 12.)], egui::Modifiers::NONE);
     h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
     h.pointer(end, egui::PointerButton::Primary, false, false);
     assert_eq!(h.app.tool_rail_order[0], Tool::Move);
@@ -1004,9 +1115,9 @@ fn dragging_a_rail_tool_reorders_without_activating_it() {
     let mut h = Harness::new();
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let start = text_position(&output, "Move") - egui::vec2(0., 12.);
-    let end = text_position(&output, "Select") - egui::vec2(0., 20.);
+    let end = text_position(&output, "Select") - Vec2::X * 20.;
     h.pointer(start, egui::PointerButton::Primary, true, false);
-    h.frame(vec![egui::Event::PointerMoved(start + egui::vec2(0., -12.))], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::PointerMoved(start - Vec2::X * 12.)], egui::Modifiers::NONE);
     h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
     h.pointer(end, egui::PointerButton::Primary, false, false);
     assert_eq!(h.app.tool_rail_order[0], Tool::Move);
@@ -1019,8 +1130,9 @@ fn tool_rail_flyouts_open_on_hover_without_changing_the_tool() {
     let mut h = Harness::new();
     for (label, option) in [
         ("Line", Tool::Rectangle),
-        ("Dimensions", Tool::TapeMeasure),
+        ("Dimensions", Tool::Protractor),
         ("Union", Tool::Intersect),
+        ("Advanced", Tool::Scale),
     ] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         let rail = text_position(&output, label);
@@ -1037,7 +1149,7 @@ fn tool_rail_flyouts_close_after_leaving_parent_and_menu() {
     let mut h = Harness::new();
     for (label, option) in [
         ("Line", Tool::Rectangle),
-        ("Dimensions", Tool::TapeMeasure),
+        ("Dimensions", Tool::Protractor),
         ("Union", Tool::Intersect),
     ] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -1076,8 +1188,6 @@ fn clicking_a_tool_group_reactivates_its_last_used_tool() {
             let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
             let label = if Tool::ADVANCED.contains(&tool) {
                 tr!("follow_me.advanced_tools")
-            } else if tool == Tool::TapeMeasure {
-                tr!("app.tape")
             } else {
                 tool.label()
             };
@@ -1101,9 +1211,9 @@ fn dragging_a_tool_group_reorders_without_reactivating_its_tool() {
     h.app.set_tool(Tool::Select);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let start = text_position(&output, Tool::Circle.label()) - egui::vec2(0., 12.);
-    let end = text_position(&output, Tool::Select.label()) - egui::vec2(0., 20.);
+    let end = text_position(&output, Tool::Select.label()) - Vec2::X * 20.;
     h.pointer(start, egui::PointerButton::Primary, true, false);
-    h.frame(vec![egui::Event::PointerMoved(start + egui::vec2(0., -12.))], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::PointerMoved(start - Vec2::X * 12.)], egui::Modifiers::NONE);
     h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
     h.pointer(end, egui::PointerButton::Primary, false, false);
     assert_eq!(h.app.tool_rail_order[0], Tool::Line);
@@ -1118,31 +1228,36 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let labels = [
         "Select",
+        "Sketch",
         "Line",
-        "Erase",
         "Orbit",
-        "Push/Pull",
-        "Scale",
-        "Offset",
+        "Extrude",
         "Move",
-        "Paint",
+        "Rotate",
+        "Measure",
         "Dimensions",
         "Union",
-        "Wood",
+        "Advanced",
     ];
     let positions: Vec<_> = labels
         .iter()
         .map(|label| text_position(&output, label))
         .collect();
-    assert!(positions.iter().all(|pos| pos.x < 76.));
-    assert!(positions.windows(2).all(|pair| pair[0].y < pair[1].y));
+    let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
+    assert!(positions.iter().all(|&pos| rail.contains(pos)));
+    assert!(positions.windows(2).all(|pair| pair[0].x < pair[1].x));
+    assert_eq!(rail_separator_positions(&output).len(), 2);
     assert_eq!(h.app.measurement_tool, Tool::Dimensions);
     assert_eq!(h.app.solid_tool, Tool::Union);
+    h.click(text_position(&output, "Measure"));
+    assert_eq!(h.app.tool, Tool::TapeMeasure);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert_eq!(h.app.measurement_tool, Tool::Dimensions);
     let rail = text_position(&output, "Dimensions");
-    for tool in Tool::MEASURING {
+    for tool in Tool::MEASUREMENT_MENU {
         h.click(rail);
         let menu = h.frame(vec![], egui::Modifiers::NONE);
-        for option in Tool::MEASURING {
+        for option in Tool::MEASUREMENT_MENU {
             assert_menu_icon(&menu, option.label());
         }
         h.click(menu_text_position(&menu, tool.label()));
@@ -1155,10 +1270,49 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
     h.key(Key::I);
     assert_eq!(h.app.measurement_tool, Tool::Dimensions);
     h.key(Key::T);
-    assert_eq!(h.app.measurement_tool, Tool::TapeMeasure);
+    assert_eq!(h.app.tool, Tool::TapeMeasure);
+    assert_eq!(h.app.measurement_tool, Tool::Dimensions);
     h.key(Key::A);
     assert_eq!(h.app.measurement_tool, Tool::Protractor);
     assert!(h.app.doc.model.edges.is_empty());
+}
+
+#[test]
+fn floating_toolbar_fits_the_viewport_and_scrolls_without_zooming_the_model() {
+    let mut h = Harness::new();
+    h.app.inspector = false;
+    h.size.x = 600.;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
+    let hint = text_position(&output, Tool::Select.instructions());
+    assert!((hint.x - rail.center().x).abs() < 1.);
+    assert!(hint.y < rail.top());
+    assert!(h.app.viewport.contains_rect(rail));
+    assert!(h.app.compass_center().unwrap().y + COMPASS_RADIUS < rail.top());
+
+    let camera = h.app.doc.camera.clone();
+    h.frame(
+        vec![
+            egui::Event::PointerMoved(rail.center()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                delta: egui::vec2(0., -10000.),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(h.app.doc.camera, camera);
+    assert_eq!(h.app.tool, Tool::Select);
+    let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    let button = text_position(&output, tr!("follow_me.advanced_tools"));
+    assert!(rail.contains(button));
+    h.click(button);
+    assert_eq!(h.app.tool, Tool::FollowMe);
+    assert!(h.app.doc.history.is_empty());
 }
 
 #[test]
@@ -1562,7 +1716,7 @@ fn drawing_modifier_orbits_without_mouse_buttons_and_preserves_pending_points() 
         egui::Modifiers::MAC_CMD,
         egui::Modifiers::COMMAND,
     ] {
-        for tool in Tool::DRAWING {
+        for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
             let mut h = Harness::new();
             h.app.set_tool(tool);
             let start = h.at(DVec3::ZERO);
@@ -2330,7 +2484,7 @@ fn snapping_menu_has_independent_targets_without_a_master_switch() {
     assert!(h.app.doc.snap_to_geometry);
     assert!(h.app.doc.snap_to_axes);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let snapping = dropdown_position(&output);
+    let snapping = dropdown_position(&output, |point| point.y >= 64.);
     h.click(snapping);
     let menu = h.frame(vec![], egui::Modifiers::NONE);
     fn has_master_switch(shape: &egui::Shape) -> bool {
@@ -3283,21 +3437,25 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
     }
 }
 
-fn dropdown_position(output: &egui::FullOutput) -> Pos2 {
-    fn locate(shape: &egui::Shape) -> Option<Pos2> {
+fn dropdown_position(output: &egui::FullOutput, includes: impl Fn(Pos2) -> bool) -> Pos2 {
+    fn locate(shape: &egui::Shape, includes: &impl Fn(Pos2) -> bool) -> Option<Pos2> {
         match shape {
             egui::Shape::Path(path)
                 if path.closed && path.points.len() == 3
                     && path.points[1] - path.points[0] == egui::vec2(8., 0.)
                     && path.points[2] - path.points[0] == egui::vec2(4., 4.) =>
             {
-                Some(path.points[0] + egui::vec2(4., 2.))
+                let center = path.points[0] + egui::vec2(4., 2.);
+                includes(center).then_some(center)
             }
-            egui::Shape::Vec(shapes) => shapes.iter().find_map(locate),
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| locate(shape, includes)),
             _ => None,
         }
     }
-    output.shapes.iter().find_map(|shape| locate(&shape.shape))
+    output
+        .shapes
+        .iter()
+        .find_map(|shape| locate(&shape.shape, &includes))
         .expect("Missing vector dropdown indicator")
 }
 
@@ -3305,7 +3463,7 @@ fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
     fn locate(shape: &egui::Shape, label: &str) -> Option<Pos2> {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text == label => {
-                Some(text.pos + text.galley.size() * 0.5)
+                Some(text.pos + text.galley.rect.center().to_vec2())
             }
             egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| locate(shape, label)),
             _ => None,
@@ -3322,7 +3480,7 @@ fn menu_text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
     fn locate(shape: &egui::Shape, label: &str) -> Option<Pos2> {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text == label => {
-                Some(text.pos + text.galley.size() * 0.5)
+                Some(text.pos + text.galley.rect.center().to_vec2())
             }
             egui::Shape::Vec(shapes) => shapes.iter().rev().find_map(|shape| locate(shape, label)),
             _ => None,
@@ -3341,11 +3499,11 @@ fn assert_menu_icon(output: &egui::FullOutput, label: &str) {
     let text = output
         .shapes
         .iter()
+        .rev()
         .find_map(|shape| match &shape.shape {
             egui::Shape::Text(text)
                 if text.galley.job.text == label
-                    && (text.pos.y - center.y).abs() < 16.
-                    && text.pos.x > 76. =>
+                    && (text.pos.y - center.y).abs() < 16. =>
             {
                 Some(text)
             }
@@ -3374,6 +3532,98 @@ fn open_context_menu(h: &mut Harness, point: Pos2) -> egui::FullOutput {
 }
 
 #[test]
+fn main_menu_chevron_opens_all_sections_at_wide_and_minimum_widths() {
+    for width in [1440., 800.] {
+        let mut h = Harness::new();
+        h.size.x = width;
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let chevron = dropdown_position(&output, |point| point.y < 64.);
+        h.click(chevron);
+        let menu = h.frame(vec![], egui::Modifiers::NONE);
+        let positions = [
+            tr!("app.file"),
+            tr!("app.edit"),
+            tr!("app.view"),
+            tr!("app.tools"),
+            tr!("app.help"),
+        ]
+        .map(|label| menu_text_position(&menu, label));
+        assert!(positions.windows(2).all(|pair| pair[0].y < pair[1].y));
+        h.key(Key::Escape);
+        assert!(!egui::Popup::is_any_open(&h.ctx));
+    }
+}
+
+#[test]
+fn clicking_the_open_main_menu_keeps_nested_menus_open() {
+    let mut h = Harness::new();
+    let menu = h.open_main_menu_section(tr!("app.file"));
+    let import = menu_text_position(&menu, tr!("app.import"));
+
+    h.frame(vec![egui::Event::PointerMoved(import)], egui::Modifiers::NONE);
+    let submenu = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&submenu, tr!("app.sketchup_skp"));
+
+    assert!(window_commands(&h.click(Harness::MAIN_MENU_BUTTON)).is_empty());
+    let submenu = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&submenu, tr!("app.sketchup_skp"));
+
+    h.click(h.app.viewport.center());
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+}
+
+#[test]
+fn dragging_from_the_main_menu_button_activates_a_command_on_release() {
+    for switch_menu in [false, true] {
+        let mut h = Harness::new();
+        h.pointer(Harness::MAIN_MENU_BUTTON, egui::PointerButton::Primary, true, false);
+        assert!(egui::Popup::is_any_open(&h.ctx));
+        let menu = h.frame(vec![], egui::Modifiers::NONE);
+        let help = menu_text_position(&menu, tr!("app.help"));
+        if switch_menu {
+            let file = menu_text_position(&menu, tr!("app.file"));
+            h.frame(vec![egui::Event::PointerMoved(file)], egui::Modifiers::NONE);
+            let file_menu = h.frame(vec![], egui::Modifiers::NONE);
+            menu_text_position(&file_menu, tr!("app.new_project"));
+        }
+        h.frame(vec![egui::Event::PointerMoved(help)], egui::Modifiers::NONE);
+        let help_menu = h.frame(vec![], egui::Modifiers::NONE);
+        let shortcuts = menu_text_position(&help_menu, tr!("app.keyboard_shortcuts"));
+        let output = h.frame(vec![egui::Event::PointerMoved(shortcuts)], egui::Modifiers::NONE);
+        assert!(window_commands(&output).is_empty());
+        assert!(!h.app.help);
+        h.pointer(shortcuts, egui::PointerButton::Primary, false, false);
+        assert!(h.app.help);
+        assert!(!egui::Popup::is_any_open(&h.ctx));
+    }
+}
+
+#[test]
+fn main_menu_press_can_select_in_a_nested_submenu_or_release_outside() {
+    for select_item in [false, true] {
+        let mut h = Harness::new();
+        let initial_cuts = h.app.doc.display.section_cuts;
+
+        h.pointer(Harness::MAIN_MENU_BUTTON, egui::PointerButton::Primary, true, false);
+        let menu = h.frame(vec![], egui::Modifiers::NONE);
+        let view = menu_text_position(&menu, tr!("app.view"));
+        h.frame(vec![egui::Event::PointerMoved(view)], egui::Modifiers::NONE);
+        let view_menu = h.frame(vec![], egui::Modifiers::NONE);
+        let sections = menu_text_position(&view_menu, tr!("view_controls.sections"));
+        h.frame(vec![egui::Event::PointerMoved(sections)], egui::Modifiers::NONE);
+        let submenu = h.frame(vec![], egui::Modifiers::NONE);
+        let cuts = menu_text_position(&submenu, tr!("view_controls.section_cuts"));
+        let target = if select_item { cuts } else { h.app.viewport.center() };
+
+        h.frame(vec![egui::Event::PointerMoved(target)], egui::Modifiers::NONE);
+        assert_eq!(h.app.doc.display.section_cuts, initial_cuts);
+        h.pointer(target, egui::PointerButton::Primary, false, false);
+        assert_eq!(h.app.doc.display.section_cuts, initial_cuts ^ select_item);
+        assert_eq!(egui::Popup::is_any_open(&h.ctx), select_item);
+    }
+}
+
+#[test]
 fn menus_block_background_hover_and_restore_it_after_closing() {
     for context_menu in [true, false] {
         let mut h = Harness::new();
@@ -3381,7 +3631,8 @@ fn menus_block_background_hover_and_restore_it_after_closing() {
             let point = h.app.viewport.center();
             open_context_menu(&mut h, point)
         } else {
-            h.click(egui::pos2(38., 169.));
+            let output = h.frame(vec![], egui::Modifiers::NONE);
+            h.click(text_position(&output, Tool::Line.label()));
             h.frame(vec![], egui::Modifiers::NONE)
         };
         let target = if context_menu {
@@ -3674,7 +3925,7 @@ fn push_pull_pointer_preview_numeric_commit_cancel_and_undo() {
     modeling_number(&mut h, "2");
     assert!(h.app.modeling.is_none());
     assert_eq!(h.app.doc.model.faces.len(), 6);
-    assert_eq!(h.app.doc.history.undo_label(), Some("Push/Pull"));
+    assert_eq!(h.app.doc.history.undo_label(), Some("Extrude"));
     assert_ne!(h.app.selected, BTreeSet::from([face]));
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model, original);
@@ -3758,7 +4009,7 @@ fn push_pull_locked_axes_constrain_pointer_previews_and_typed_commits() {
         h.key(Key::Enter);
         assert!(h.app.modeling.is_none());
         check(&h.app.doc.model, axis.vector() * distance);
-        assert_eq!(h.app.doc.history.undo_label(), Some("Push/Pull"));
+        assert_eq!(h.app.doc.history.undo_label(), Some("Extrude"));
         h.app.undo(&h.ctx, false);
         assert_eq!(h.app.doc.model, before);
     }
@@ -3856,7 +4107,7 @@ fn offset_then_push_down_previews_and_commits_an_open_recess() {
     let (floor, _, point) = h.app.doc.model.nearest_face(ray).unwrap();
     assert!(point.distance(DVec3::new(2., 2., -1.)) < 1e-6);
     assert_eq!(h.app.selected, BTreeSet::from([floor]));
-    assert_eq!(h.app.doc.history.undo_label(), Some("Push/Pull"));
+    assert_eq!(h.app.doc.history.undo_label(), Some("Extrude"));
     h.app.doc.model.validate().unwrap();
     let after = h.app.doc.model.clone();
     h.app.undo(&h.ctx, false);
@@ -5987,9 +6238,7 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "View"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Axes"));
     h.key(Key::Escape);
     assert!(!h.app.doc.display.axes);
@@ -6056,6 +6305,8 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
+            InspectorSection::Appearance,
+            InspectorSection::Router,
         ]
     );
     let order = h.app.inspector_order;
@@ -6155,6 +6406,38 @@ fn sidebar_header_drag_cancels_on_escape_or_release_outside_the_inspector() {
 }
 
 #[test]
+fn inspector_toggle_slides_both_sidebars_and_restores_their_widths() {
+    let mut h = Harness::new();
+    h.app.inspector_layout = Default::default();
+    h.ctx
+        .style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.2);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let open = h.app.viewport;
+    let widths = (h.app.left_inspector_width, h.app.inspector_width);
+
+    h.key(Key::Tab);
+    assert!(!h.app.inspector);
+    let closing = h.app.viewport;
+    for _ in 0..25 {
+        h.frame(vec![], egui::Modifiers::NONE);
+    }
+    let closed = h.app.viewport;
+    assert!(closed.left() < closing.left() && closing.left() < open.left());
+    assert!(open.right() < closing.right() && closing.right() < closed.right());
+
+    h.key(Key::Tab);
+    assert!(h.app.inspector);
+    let opening = h.app.viewport;
+    assert!(closed.left() < opening.left() && opening.left() < open.left());
+    assert!(open.right() < opening.right() && opening.right() < closed.right());
+    for _ in 0..25 {
+        h.frame(vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(h.app.viewport, open);
+    assert_eq!((h.app.left_inspector_width, h.app.inspector_width), widths);
+}
+
+#[test]
 fn expanding_edge_style_keeps_the_inspector_width_stable() {
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
@@ -6207,16 +6490,14 @@ fn library_placement_creates_linked_instance_supports_cancel_and_undo() {
 }
 
 #[test]
-fn view_sidebar_buttons_set_projection_and_all_standard_views_without_resizing() {
+fn view_sidebar_buttons_set_projection_without_resizing() {
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
     h.size.y = 4000.;
     h.frame(vec![], egui::Modifiers::NONE);
     let width = h.app.viewport.right();
-    for title in ["Camera", "Standard views"] {
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, title));
-    }
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "Camera"));
     for (label, projection) in [
         ("Parallel", benchup_core::Projection::Parallel),
         ("Perspective", benchup_core::Projection::Perspective),
@@ -6225,39 +6506,30 @@ fn view_sidebar_buttons_set_projection_and_all_standard_views_without_resizing()
         h.click(text_position(&output, label));
         assert_eq!(h.app.doc.camera.projection, projection);
     }
-    let target = h.app.doc.camera.target;
-    let distance = h.app.doc.camera.distance;
-    for view in benchup_core::StandardView::ALL {
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, view.label()));
-        assert_eq!(h.app.doc.camera.standard_view(), Some(view));
-        assert_eq!(h.app.doc.camera.target, target);
-        assert_eq!(h.app.doc.camera.distance, distance);
-        assert!((h.app.viewport.right() - width).abs() < 0.1);
-    }
+    assert!((h.app.viewport.right() - width).abs() < 0.1);
     assert!(h.app.project.modified);
 }
 
 #[test]
-fn tools_menu_opens_cutting_plan_scope_dialog_directly() {
+fn tools_menu_opens_cutting_plan_in_its_section() {
     let mut h = Harness::new();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    let edit = text_position(&output, "Edit");
-    let tools = text_position(&output, "Tools");
-    let help = text_position(&output, "Help");
-    assert!(edit.x < tools.x && tools.x < help.x);
+    let output = h.open_main_menu();
+    let edit = menu_text_position(&output, "Edit");
+    let tools = menu_text_position(&output, "Tools");
+    let help = menu_text_position(&output, "Help");
+    assert!(edit.y < tools.y && tools.y < help.y);
     h.click(tools);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, "Prepare cutting plan…"));
-    assert_eq!(h.app.project.cut_report, Some((CutReport::CuttingPlan, false)));
+    assert_eq!(h.app.main_section, MainSection::CutList);
+    assert!(!h.app.cut_report_selection());
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, "Woodworking cutting plan");
-    let output = h.click(text_position(&output, "Cancel"));
-    assert!(h.app.project.cut_report.is_none());
+    text_position(&output, tr!("projects.generate_pdf"));
+    assert!(!h.app.project.blocked());
     assert!(h.app.project.pending.is_none());
     assert!(!h.app.project.modified);
     assert!(h.app.doc.history.undo_label().is_none());
-    drop(output);
 }
 
 #[test]
@@ -6265,32 +6537,29 @@ fn workshop_labels_use_the_shared_cut_report_scope() {
     let mut h = Harness::new();
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     h.app.selected.insert(edge);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Tools"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("Tools");
     h.click(text_position(&output, "Print Workshop Labels…"));
-    assert_eq!(h.app.project.cut_report, Some((CutReport::WorkshopLabels, true)));
+    assert_eq!(h.app.project.workshop_labels_selection, Some(true));
 
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, "Workshop Labels");
     let output = h.click(text_position(&output, "Whole project (visible only)"));
     h.click(text_position(&output, "Cancel"));
-    assert!(h.app.project.cut_report.is_none());
+    assert!(h.app.project.workshop_labels_selection.is_none());
     assert!(h.app.project.pending.is_none());
     assert!(!h.app.project.modified);
     assert_eq!(h.app.project.cutting_plan_selection_preference, Some(false));
 
     h.app.prepare_cut_report(CutReport::CuttingPlan);
-    assert_eq!(h.app.project.cut_report, Some((CutReport::CuttingPlan, false)));
+    assert_eq!(h.app.main_section, MainSection::CutList);
+    assert!(!h.app.cut_report_selection());
 }
 
 #[test]
 fn tools_screenshot_dialog_supports_multiple_views_and_cancels_without_editing() {
     let mut h = Harness::new();
     let before = h.app.doc.clone();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Tools"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("Tools");
     h.click(text_position(&output, "Screenshot"));
     assert!(h.app.screenshot.open);
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -6693,7 +6962,7 @@ fn push_pull_snaps_to_another_groups_edge_and_honors_preferences() {
             .values()
             .any(|v| (v.position.z - 2.5).abs() < 1e-7 && v.position.x <= 4.)
     );
-    assert_eq!(h.app.doc.history.undo_label(), Some("Push/Pull"));
+    assert_eq!(h.app.doc.history.undo_label(), Some("Extrude"));
 }
 
 #[test]
@@ -6802,9 +7071,7 @@ fn materials_revert_button_clears_only_selected_treatment_overrides_and_is_undoa
 #[test]
 fn system_information_opens_from_help_and_copies_the_report() {
     let mut h = Harness::new();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Help"));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section("Help");
     h.click(menu_text_position(&output, "System information"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let copy = text_position(&output, "Copy to clipboard");
@@ -7120,6 +7387,55 @@ fn space_mouse_fit_button_frames_the_model() {
 }
 
 #[test]
+fn measurement_anchor_survives_hidden_dimensions_and_completed_measurements() {
+    let mut h = Harness::new();
+    h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+    h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
+    h.app.doc.display.dimensions = false;
+    let endpoint = h.at(DVec3::ZERO);
+    let pointer = endpoint + egui::vec2(2., 2.);
+    for tool in [Tool::Dimensions, Tool::TapeMeasure, Tool::Protractor] {
+        h.app.set_tool(tool);
+        let output = h.frame(vec![egui::Event::PointerMoved(pointer)], egui::Modifiers::NONE);
+        assert!(h.app.snap.unwrap().point.abs_diff_eq(DVec3::ZERO, 1e-8));
+        assert!(has_anchor_ring(&output, endpoint), "{tool:?}");
+    }
+
+    h.app.doc.display.dimensions = true;
+    h.app.set_tool(Tool::TapeMeasure);
+    h.app.create_guides = false;
+    h.click(endpoint);
+    h.click(h.at(DVec3::X));
+    assert!(h.app.measurement.as_ref().unwrap().complete);
+    let output = h.frame(vec![egui::Event::PointerMoved(pointer)], egui::Modifiers::NONE);
+    assert!(has_anchor_ring(&output, endpoint));
+}
+
+#[test]
+fn free_dimension_placement_shows_the_anchor_at_the_pointer() {
+    let mut h = Harness::new();
+    h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
+    h.app.set_tool(Tool::Dimensions);
+    h.app.snap_to_measurements = false;
+    h.click(h.at(DVec3::ZERO));
+    h.click(h.at(DVec3::X));
+    assert_eq!(h.app.measurement.as_ref().unwrap().points.len(), 2);
+
+    let pointer = h.at(DVec3::Y);
+    let output = h.frame(vec![egui::Event::PointerMoved(pointer)], egui::Modifiers::NONE);
+    assert!(h.app.snap.is_none());
+    assert!(has_anchor_ring(&output, pointer));
+}
+
+fn has_anchor_ring(output: &egui::FullOutput, point: Pos2) -> bool {
+    output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Circle(circle)
+            if circle.center.distance(point) < 0.01 && circle.radius == 4.
+                && circle.stroke.width == 1.5)
+    })
+}
+
+#[test]
 fn protractor_automatically_keeps_a_persistent_selectable_undoable_dimension() {
     let mut h = Harness::new();
     h.app.create_guides = false;
@@ -7228,12 +7544,8 @@ fn wood_glue_pointer_clicks_and_automatic_selection_record_one_edit_each() {
     let (a, face) = board(&mut h.app.doc.model, 0.);
     let (b, contact_face) = board(&mut h.app.doc.model, 0.5);
     h.app.doc.camera = Camera::default();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    let button = text_position(&output, Tool::WoodGlue.label());
-    assert!(button.x < 76.);
-    h.click(button);
-    assert_eq!(h.app.tool, Tool::WoodGlue);
-    assert!(!egui::Popup::is_any_open(&h.ctx));
+    h.app.set_tool(Tool::WoodGlue);
+    h.frame(vec![], egui::Modifiers::NONE);
     let pos = h.at(DVec3::new(0.25, 0.5, 0.));
     let initial = h.app.doc.history.position();
     h.click(pos);
@@ -7255,9 +7567,7 @@ fn wood_glue_pointer_clicks_and_automatic_selection_record_one_edit_each() {
     h.app.set_tool(Tool::Select);
     h.app.selected = BTreeSet::from([a, b]);
     let apply_automatic = |h: &mut Harness| {
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, tr!("app.tools")));
-        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.open_main_menu_section(tr!("app.tools"));
         h.click(menu_text_position(&output, tr!("wood_glue.automatic")));
     };
     apply_automatic(&mut h);
@@ -7279,7 +7589,7 @@ fn wood_glue_pointer_clicks_and_automatic_selection_record_one_edit_each() {
 }
 
 #[test]
-fn router_rail_tool_routes_clicked_edges_and_reopens_existing_cuts() {
+fn router_tool_routes_clicked_edges_and_reopens_existing_cuts() {
     for grouped in [false, true] {
         let mut h = Harness::new();
         let mut model = Model::default();
@@ -7318,14 +7628,10 @@ fn router_rail_tool_routes_clicked_edges_and_reopens_existing_cuts() {
             distance: 3.,
             ..Default::default()
         };
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        let button = text_position(&output, Tool::Router.label());
-        assert!(button.x < 76.);
-        h.click(button);
-        assert!(!egui::Popup::is_any_open(&h.ctx));
-        assert_eq!(h.app.tool, Tool::Router);
-        let properties = h.frame(vec![], egui::Modifiers::NONE);
-        text_position(&properties, tr!("sidebar.properties"));
+        h.app.set_tool(Tool::Router);
+        h.frame(vec![], egui::Modifiers::NONE);
+        let inspector = h.frame(vec![], egui::Modifiers::NONE);
+        text_position(&inspector, tr!("router.router"));
         let initial = h.app.doc.history.position();
         let pos = h.at(edge_midpoints[0]);
         h.frame(vec![egui::Event::PointerMoved(pos)], egui::Modifiers::NONE);
@@ -7337,6 +7643,8 @@ fn router_rail_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         assert_eq!(h.app.selected, BTreeSet::from([edges[0]]));
         assert_eq!(h.app.tool, Tool::Select);
         assert_eq!(h.app.doc.history.position(), initial);
+        // The first layout measures the expanded Router. The next paints at its scroll offset.
+        h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
         h.click(text_position(
             &output,
@@ -7349,11 +7657,13 @@ fn router_rail_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         assert_eq!(h.app.doc.history.position(), initial + 1);
         h.click(h.at(edge_midpoints[1]));
         assert!(!h.app.doc.model.routes.contains_key(&edges[1]));
+        h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        let card = text_position(&output, benchup_core::router::Profile::Roundover.label());
+        let roundover = benchup_core::router::Profile::Roundover.label();
+        let card = text_position(&output, roundover);
         let before_hover = h.app.doc.model.clone();
         let rendered_revision = h.app.render_model.revision();
-        h.frame(vec![egui::Event::PointerMoved(card)], egui::Modifiers::NONE);
+        let output = h.frame(vec![egui::Event::PointerMoved(card)], egui::Modifiers::NONE);
         assert_eq!(h.app.render_model.revision(), rendered_revision);
         assert_eq!(
             h.app.router.settings.profile,
@@ -7361,7 +7671,7 @@ fn router_rail_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         );
         assert_eq!(h.app.doc.model, before_hover);
         assert_eq!(h.app.doc.history.position(), initial + 1);
-        h.click(card);
+        h.click(text_position(&output, roundover));
         assert_eq!(
             h.app.doc.model.routes[&edges[1]].profile,
             benchup_core::router::Profile::Roundover
@@ -7374,6 +7684,7 @@ fn router_rail_tool_routes_clicked_edges_and_reopens_existing_cuts() {
         );
         assert_eq!(h.app.doc.model.vertices, stock);
         h.click(h.at(edge_midpoints[0]));
+        h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
         h.click(text_position(
             &output,
@@ -7398,7 +7709,7 @@ fn router_rail_tool_routes_clicked_edges_and_reopens_existing_cuts() {
 }
 
 #[test]
-fn select_edge_reveals_router_inside_properties_for_loose_and_grouped_geometry() {
+fn select_edge_reveals_router_with_properties_collapsed_for_loose_and_grouped_geometry() {
     for grouped in [false, true] {
         let mut h = Harness::new();
         let mut model = Model::default();
@@ -7427,14 +7738,13 @@ fn select_edge_reveals_router_inside_properties_for_loose_and_grouped_geometry()
         assert_eq!(h.app.tool, Tool::Select);
         assert!(h.app.inspector);
         assert_eq!(h.app.selected, BTreeSet::from([owner]));
-        text_position(&output, tr!("sidebar.properties"));
         text_position(&output, tr!("router.router"));
         assert_eq!(h.app.doc.model, before);
         assert!(h.app.doc.history.is_empty());
         let _ = h.ctx.run_test_ui(egui::RawInput::default(), |ui| {
             assert_eq!(
                 sidebar::restored_header_open(ui, "entity_info", false),
-                Some(true)
+                Some(false)
             );
             assert_eq!(
                 sidebar::restored_header_open(ui, "router", false),
@@ -7546,9 +7856,7 @@ fn view_menu_localizes_display_options_and_toggles_selected_edge_lengths_without
         h.app.general_settings.language = language.into();
         benchup_core::i18n::set_language(language);
         let before = h.app.doc.display.face_side_lengths;
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, view));
-        let output = h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.open_main_menu_section(view);
         menu_text_position(&output, wireframe);
         h.click(menu_text_position(&output, lengths));
         h.key(Key::Escape);
@@ -8047,9 +8355,7 @@ fn reference_volume_is_below_sections_and_toggles_from_the_view_menu() {
     let mut h = Harness::new();
     h.app.general_settings.volume.add_entry();
     h.app.general_settings.volume.entries[1].name = "Room".into();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("app.view")));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_main_menu_section(tr!("app.view"));
     let sections = text_position(&output, tr!("view_controls.sections"));
     let reference = text_position(&output, tr!("settings.printer_and_tool_volume"));
     assert!(reference.y > sections.y);

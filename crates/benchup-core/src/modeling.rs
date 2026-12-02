@@ -23,6 +23,27 @@ impl Model {
     }
 
     pub fn selection_bounds(&self, selected: &BTreeSet<u64>) -> Option<(DVec3, DVec3)> {
+        self.selection_bounds_with(selected, |point| point)
+    }
+
+    /// Measure the selection in a coordinate frame whose columns are world-space axes.
+    pub fn selection_bounds_in_basis(
+        &self,
+        selected: &BTreeSet<u64>,
+        basis: glam::DMat3,
+    ) -> Option<(DVec3, DVec3)> {
+        let inverse = basis.inverse();
+        if !inverse.is_finite() {
+            return None;
+        }
+        self.selection_bounds_with(selected, |point| inverse * point)
+    }
+
+    fn selection_bounds_with(
+        &self,
+        selected: &BTreeSet<u64>,
+        transform: impl Fn(DVec3) -> DVec3,
+    ) -> Option<(DVec3, DVec3)> {
         let ids = self.selection_vertices(selected);
         let entities = self.expand_entities(selected);
         let points = ids.iter().map(|id| self.vertices[id].position).chain(
@@ -37,12 +58,14 @@ impl Model {
                 .filter_map(|id| self.texts.get(id))
                 .flat_map(|t| t.layout(self)),
         );
-        let mut points = points.chain(
-            entities
-                .iter()
-                .filter_map(|id| self.guides.get(id))
-                .map(|g| g.origin),
-        );
+        let mut points = points
+            .chain(
+                entities
+                    .iter()
+                    .filter_map(|id| self.guides.get(id))
+                    .map(|g| g.origin),
+            )
+            .map(transform);
         let first = points.next()?;
         Some(points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
     }
@@ -259,19 +282,34 @@ impl Model {
         if !factor.is_finite() || factor <= EPS || factor > 1e7 {
             return Err(tr!("core.modeling.enter_a_positive_scale_factor_such_as_2"));
         }
+        let factors = DVec3::ONE + constraint.project(DVec3::ONE) * (factor - 1.);
+        self.scale_selection_in_basis(selected, center, glam::DMat3::IDENTITY, factors)
+    }
+
+    /// Resize along the given axes, preserving the instance frames of linked components.
+    pub fn scale_selection_in_basis(
+        &mut self,
+        selected: &BTreeSet<u64>,
+        center: DVec3,
+        basis: glam::DMat3,
+        factors: DVec3,
+    ) -> Result<(), &'static str> {
+        let scaling = basis * glam::DMat3::from_diagonal(factors) * basis.inverse();
+        if !scaling.is_finite() || factors.min_element() <= EPS || factors.max_element() > 1e7 {
+            return Err(tr!("core.modeling.enter_a_positive_scale_factor_such_as_2"));
+        }
         if self.edit_context.is_some() {
             return self.edit_in_context(|model| {
-                model.scale_selection_constrained(selected, center, factor, Some(constraint))
+                model.scale_selection_in_basis(selected, center, basis, factors)
             });
         }
-        let factors = DVec3::ONE + constraint.project(DVec3::ONE) * (factor - 1.);
-        self.transform_selection(selected, |p| center + (p - center) * factors)?;
+        let transform = |point: DVec3| center + scaling * (point - center);
+        self.transform_selection(selected, transform)?;
         for id in self.expand_entities(selected) {
             if let Some(object) = self.objects.get_mut(&id) {
                 let mut frame = object.transform.unwrap_or_default();
-                frame.translation = center + (frame.translation - center) * factors;
-                frame.basis = glam::DMat3::from_diagonal(factors)
-                    * frame.basis
+                frame.translation = transform(frame.translation);
+                frame.basis = scaling * frame.basis
                     * glam::DMat3::from_diagonal(DVec3::ONE / factors);
                 frame.axes *= factors;
                 object.transform = Some(frame);
@@ -370,12 +408,35 @@ impl Model {
         if faces.iter().any(|id| self.is_locked(*id)) {
             return Err(tr!("core.modeling.unlock_all_faces_in_the_group_or_component"));
         }
-        let mut next = self.clone();
-        for face in faces {
-            next.paint_face(face, color)?;
-        }
-        *self = next;
+        self.paint_faces(faces, color);
         Ok(())
+    }
+
+    /// Apply paint to loose selected faces and to faces inside selected objects.
+    pub fn paint_selection(
+        &mut self,
+        selected: &BTreeSet<u64>,
+        color: [u8; 3],
+    ) -> Result<(), &'static str> {
+        if self.selection_locked(selected) {
+            return Err(tr!("core.modeling.unlock_the_selection_before_editing_it"));
+        }
+        if self.edit_context.is_some() {
+            return self.edit_in_context(|model| model.paint_selection(selected, color));
+        }
+        let faces = self
+            .expand_entities(selected)
+            .into_iter()
+            .filter(|id| self.faces.contains_key(id))
+            .collect();
+        self.paint_faces(faces, color);
+        Ok(())
+    }
+
+    fn paint_faces(&mut self, faces: Vec<u64>, color: [u8; 3]) {
+        for face in faces {
+            self.set_face_color(face, Some(color));
+        }
     }
 
     pub(crate) fn editable_surface(&self, face: u64) -> Result<(), &'static str> {
@@ -571,6 +632,18 @@ impl Model {
                 self.create_faces_with_edges(edge.a, edge.b, &drawing_edges);
             }
         }
+    }
+
+    /// Build an isolated solid from the four ordered corners of a rectangle
+    /// and a perpendicular displacement. Construct the known base directly so
+    /// small stock can form a face without the freehand loop area threshold.
+    pub fn solid_from_rectangle(corners: [DVec3; 4], delta: DVec3) -> Result<Self, &'static str> {
+        let mut model = Self::default();
+        let base = corners.map(|corner| model.raw_vertex(corner));
+        let face = model.raw_face(base.into(), Vec::new(), None);
+        model.validate()?;
+        model.push_pull_along(face, delta)?;
+        Ok(model)
     }
 
     /// Extrude a planar face, including its hole walls. Keep a base only when the

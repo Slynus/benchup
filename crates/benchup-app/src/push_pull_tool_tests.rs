@@ -76,7 +76,7 @@ fn ctrl_toggle_before_push_pull_stays_active_for_typed_commit_and_undo() {
     assert_preserved(&before, &h.app.doc.model);
     assert!(!h.app.selected.contains(&cap));
     assert_eq!(h.app.selected.len(), 1);
-    assert_eq!(h.app.doc.history.undo_label(), Some("Push/Pull"));
+    assert_eq!(h.app.doc.history.undo_label(), Some("Extrude"));
     let after = h.app.doc.model.clone();
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model, before);
